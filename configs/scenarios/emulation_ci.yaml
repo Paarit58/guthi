@@ -1,0 +1,18 @@
+# A 2-minute emulation for CI on every OS: recorded answers, no torch, no Hivemind.
+mode: emulate
+seed: 7
+duration_s: 120
+nodes:
+  - {count: 1, region_id: ktm, hardware: mac_16, coordinator: true, churn: false}
+  - {count: 2, region_id: ktm, hardware: mac_16}
+  - {count: 2, region_id: pkr, hardware: gpu_12}
+  - {count: 1, region_id: del, hardware: cpu_laptop}
+churn: {mean_online_s: 60, mean_offline_s: 20}
+workload:
+  rate_per_s: 0.5
+  question_source: catalogue_examples
+  region_mix: {ktm: 0.5, pkr: 0.3, del: 0.2}
+placement: {policy: gap_filling, combiners_required: 1}
+registry_kind: relay
+model_server: {kind: replay}
+embedder: {kind: hashing}

@@ -9,6 +9,7 @@ from guthi.api.routes.client_routes import create_client_router
 from guthi.api.routes.coordinator_routes import create_coordinator_router
 from guthi.api.routes.health_routes import create_health_router
 from guthi.api.routes.host_routes import create_host_router
+from guthi.api.routes.registry_relay_routes import create_registry_relay_router
 from guthi.domain.errors import (
     DeadlineExceededError,
     ExpertNotLoadedError,
@@ -17,6 +18,7 @@ from guthi.domain.errors import (
 )
 from guthi.domain.models.node_profile import NodeProfile
 from guthi.ports.clock import Clock
+from guthi.ports.registry import Registry
 from guthi.services.client.question_service import QuestionService
 from guthi.services.coordinator.coordinator_service import CoordinatorService
 from guthi.services.host.host_service import HostService
@@ -36,6 +38,7 @@ def create_app(
     question_service: QuestionService | None = None,
     host_service: HostService | None = None,
     coordinator_service: CoordinatorService | None = None,
+    relay_registry: Registry | None = None,
 ) -> FastAPI:
     """Return the app; routers are mounted only for the services given."""
     app = FastAPI(title="guthi node")
@@ -46,6 +49,8 @@ def create_app(
         app.include_router(create_host_router(host_service))
     if coordinator_service is not None:
         app.include_router(create_coordinator_router(coordinator_service))
+    if relay_registry is not None:
+        app.include_router(create_registry_relay_router(relay_registry))
 
     @app.exception_handler(GuthiError)
     async def handle_domain_error(request: Request, error: GuthiError) -> JSONResponse:

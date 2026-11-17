@@ -8,9 +8,10 @@ import yaml
 from pydantic_settings import EnvSettingsSource
 
 from guthi.config.node_settings import NodeSettings
-from guthi.config.scenario_settings import ScenarioSettings
+from guthi.config.scenario_settings import HardwareClassCatalogue, ScenarioSettings
 from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
 from guthi.domain.models.expert_type import ExpertType
+from guthi.domain.models.identifiers import RegionId
 
 
 def load_node_settings(
@@ -29,6 +30,25 @@ def load_node_settings(
 def load_scenario_settings(scenario_file: Path) -> ScenarioSettings:
     """Load and validate one scenario file."""
     return ScenarioSettings.model_validate(_read_yaml_mapping(scenario_file))
+
+
+def load_region_delays(regions_file: Path) -> dict[tuple[RegionId, RegionId], float]:
+    """Read configs/regions.yaml: round_trip_ms[from][to] -> {(from, to): milliseconds}."""
+    table = _read_yaml_mapping(regions_file).get("round_trip_ms", {})
+    if not isinstance(table, dict):
+        raise ValueError(f"{regions_file}: 'round_trip_ms' must be a mapping")
+    delays: dict[tuple[RegionId, RegionId], float] = {}
+    for from_region, row in table.items():
+        if not isinstance(row, dict):
+            raise ValueError(f"{regions_file}: row {from_region} must be a mapping")
+        for to_region, round_trip_ms in row.items():
+            delays[(RegionId(str(from_region)), RegionId(str(to_region)))] = float(round_trip_ms)
+    return delays
+
+
+def load_hardware_classes(hardware_classes_file: Path) -> HardwareClassCatalogue:
+    """Read configs/hardware_classes.yaml."""
+    return HardwareClassCatalogue.model_validate(_read_yaml_mapping(hardware_classes_file))
 
 
 def load_expert_types(catalogue_file: Path) -> list[ExpertType]:

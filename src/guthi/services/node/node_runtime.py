@@ -6,9 +6,10 @@ import hashlib
 import importlib.util
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 import numpy as np
@@ -21,17 +22,24 @@ from guthi.adapters.embedder.hashing_embedder import HashingEmbedder
 from guthi.adapters.embedder.sentence_transformer_embedder import SentenceTransformerEmbedder
 from guthi.adapters.model_server.ollama_model_server import OllamaModelServer
 from guthi.adapters.model_server.replay_model_server import ReplayModelServer
+from guthi.adapters.registry.hivemind_registry import HivemindRegistry
 from guthi.adapters.registry.in_memory_registry import InMemoryRegistry
+from guthi.adapters.registry.relay_registry import RelayRegistry
+from guthi.adapters.transport.emulated_transport import EmulatedTransport
 from guthi.adapters.transport.http_transport import HttpTransport
 from guthi.api.app_factory import create_app
 from guthi.config.node_settings import NodeSettings
-from guthi.config.settings_loader import load_example_questions, load_expert_catalogue
+from guthi.config.settings_loader import (
+    load_example_questions,
+    load_expert_catalogue,
+    load_region_delays,
+)
 from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
 from guthi.domain.combining.agreement_checker import AgreementChecker
 from guthi.domain.combining.answer_extractor import AnswerExtractor
 from guthi.domain.combining.combine_decision import CombineDecider
 from guthi.domain.errors import GuthiError
-from guthi.domain.models.identifiers import ExpertTypeId, NodeId
+from guthi.domain.models.identifiers import ExpertTypeId, NodeId, RegionId
 from guthi.domain.models.node_profile import NodeProfile, Role
 from guthi.domain.models.placement_plan import Assignment
 from guthi.domain.placement.fit_checker import FitChecker
@@ -45,28 +53,39 @@ from guthi.domain.registry_keys import (
     COORDINATOR_KEY,
     COORDINATOR_REFRESH_S,
     CURRENT_SUBKEY,
-    EXPERT_ANNOUNCEMENT_REFRESH_S,
+    NODE_PROFILE_REFRESH_S,
+    PLAN_CHECK_S,
+    PLAN_KEY,
+    PLAN_REFRESH_S,
+    STATS_REFRESH_S,
 )
 from guthi.domain.routing.expert_matcher import ExpertMatcher
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.domain.routing.host_selector import HostSelector
 from guthi.domain.routing.latency_estimator import LatencyEstimator
+from guthi.emulation.hardware_emulator import HardwareEmulator
 from guthi.observability import event_names
 from guthi.ports.clock import Clock
 from guthi.ports.embedder import Embedder
 from guthi.ports.model_server import GenerateResult, ModelServer
 from guthi.ports.registry import Registry
 from guthi.ports.transport import Transport
+from guthi.services.client.demand_recorder import DemandRecorder
 from guthi.services.client.latency_tracker import LatencyTracker
 from guthi.services.client.question_service import QuestionService
 from guthi.services.client.registry_cache import RegistryCache
 from guthi.services.coordinator.coordinator_service import CoordinatorService
 from guthi.services.coordinator.demand_tracker import DemandTracker
+from guthi.services.coordinator.membership_monitor import MembershipMonitor
+from guthi.services.host.heartbeat_publisher import HeartbeatPublisher
 from guthi.services.host.host_service import HostService
+from guthi.services.host.plan_watcher import PlanWatcher
 from guthi.services.node.expert_vector_builder import build_expert_vectors
 from guthi.services.node.hardware_profiler import HardwareOverrides, HardwareProfiler
+from guthi.services.node.periodic_runner import run_periodically
 from guthi.services.node.role_resolver import RoleResolver
 
+DHT_ADDRESSES_FILE_NAME = "dht_addresses.txt"  # this node's DHT multiaddresses, for bootstrap
 JOIN_TIMEOUT_S = 30.0
 LEAVE_TIMEOUT_S = 3.0
 RANDOM_POLICY_SEED = 0  # emulation and simulation pass the scenario seed instead
@@ -101,12 +120,19 @@ def create_default_adapters(settings: NodeSettings, http_client: httpx.AsyncClie
     else:
         model_server = ReplayModelServer({}, clock, default_result=REPLAY_DEFAULT_RESULT)
 
+    registry: Registry
     if settings.registry.kind == "hivemind":
-        raise ValueError(
-            "the hivemind registry arrives in step 6; set registry.kind: in_memory "
-            "(GUTHI_REGISTRY__KIND=in_memory) to run one node on its own"
+        registry = HivemindRegistry(
+            settings.swarm_name,
+            settings.dht.listen_addresses,
+            addresses_file=settings.data_directory / DHT_ADDRESSES_FILE_NAME,
         )
-    registry = InMemoryRegistry(clock)
+    elif settings.registry.kind == "relay" and not settings.coordinator:
+        if settings.registry.relay_address is None:
+            raise ValueError("registry.kind relay needs registry.relay_address")
+        registry = RelayRegistry(http_client, settings.registry.relay_address)
+    else:  # in_memory, or the relay itself (kept by the coordinator)
+        registry = InMemoryRegistry(clock)
 
     embedder: Embedder
     if settings.embedder.kind == "hashing":
@@ -118,7 +144,25 @@ def create_default_adapters(settings: NodeSettings, http_client: httpx.AsyncClie
                 "uv sync --extra embed (or set embedder.kind: hashing)"
             )
         embedder = SentenceTransformerEmbedder(settings.embedder.model_name)
-    return NodeAdapters(model_server, registry, HttpTransport(http_client), embedder, clock)
+    transport: Transport = HttpTransport(http_client)
+    emulation = settings.emulation
+    if emulation is not None:
+        model_server = HardwareEmulator(model_server, clock, emulation.speed_factor)
+        transport = EmulatedTransport(
+            transport,
+            clock,
+            own_region_id=settings.region_id,
+            address_regions=emulation.address_regions,
+            round_trip_ms=_load_region_delays(settings),
+            generator=np.random.default_rng(emulation.seed),
+            jitter_ratio=emulation.jitter_ratio,
+            loss_rate=emulation.loss_rate,
+        )
+    return NodeAdapters(model_server, registry, transport, embedder, clock)
+
+
+def _load_region_delays(settings: NodeSettings) -> dict[tuple[RegionId, RegionId], float]:
+    return load_region_delays(settings.regions_file) if settings.regions_file else {}
 
 
 class _ServerWithoutSignalHandlers(uvicorn.Server):
@@ -208,22 +252,33 @@ class NodeRuntime:
             question_service=self.question_service,
             host_service=self.host_service,
             coordinator_service=self.coordinator_service,
+            relay_registry=adapters.registry
+            if settings.registry.kind == "relay" and settings.coordinator
+            else None,
         )
         if should_serve_http:
             await self._start_http_server(self.app)
 
-        if self.coordinator_service is not None:
-            await self.coordinator_service.publish_coordinator_entry()
-            await self.coordinator_service.publish_plan()
-            self._start_loop(
-                COORDINATOR_REFRESH_S, self.coordinator_service.publish_coordinator_entry
-            )
+        heartbeat = HeartbeatPublisher(
+            adapters.registry, adapters.clock, self._get_profile, self.host_service
+        )
+        await heartbeat.publish_node_profile()  # before /v1/join, so the monitor sees it
+        self._start_task(heartbeat.run())
+        coordinator = self.coordinator_service
+        if coordinator is not None:
+            await coordinator.publish_coordinator_entry()
+            await coordinator.publish_plan()
+            monitor = MembershipMonitor(coordinator, adapters.registry, adapters.clock)
+            self._start_loop(COORDINATOR_REFRESH_S, coordinator.publish_coordinator_entry)
+            self._start_loop(NODE_PROFILE_REFRESH_S, self._discard_result(monitor.check_membership))
+            self._start_loop(PLAN_REFRESH_S, coordinator.publish_plan)
         if self.host_service is not None:
-            self._start_loop(EXPERT_ANNOUNCEMENT_REFRESH_S, self.host_service.publish_announcement)
             await self._join_swarm(self.host_service)
-        if self.question_service is not None:
-            await self._registry_cache.refresh()
-            self._start_loop(CLIENT_CACHE_REFRESH_S, self._registry_cache.refresh)
+            watcher = PlanWatcher(adapters.registry, self.host_service)
+            self._start_loop(PLAN_CHECK_S, watcher.check_plan)
+        await self._registry_cache.refresh()
+        self._start_loop(CLIENT_CACHE_REFRESH_S, self._registry_cache.refresh)
+        self._start_loop(STATS_REFRESH_S, self._demand_recorder.publish_stats)
         logger.info(event_names.NODE_STARTED, address=self.address)
 
     async def stop(self) -> None:
@@ -274,6 +329,7 @@ class NodeRuntime:
                 demand_tracker=DemandTracker(adapters.registry),
                 registry=adapters.registry,
                 transport=adapters.transport,
+                region_delays_ms=_load_region_delays(settings),
             )
         if Role.HOST in profile.roles:
             self.host_service = HostService(
@@ -286,6 +342,9 @@ class NodeRuntime:
             )
         routing = settings.routing
         self._registry_cache = RegistryCache(adapters.registry, catalogue)
+        self._demand_recorder = DemandRecorder(
+            profile.node_id, profile.region_id, adapters.registry, adapters.clock
+        )
         self.question_service = QuestionService(
             catalogue=catalogue,
             expert_vectors=expert_vectors,
@@ -306,6 +365,7 @@ class NodeRuntime:
             clock=adapters.clock,
             default_deadline_s=routing.deadline_s,
             combiner_reserve_s=routing.combiner_reserve_s,
+            demand_recorder=self._demand_recorder,
         )
 
     def _create_policy(
@@ -339,7 +399,7 @@ class NodeRuntime:
             raw_assignment = reply.get("assignment")
             if raw_assignment is None:
                 return
-            plan = await self._adapters.registry.get("plan")
+            plan = await self._adapters.registry.get(PLAN_KEY)
             plan_version = int(plan.get(CURRENT_SUBKEY, {}).get("version", 0))
             await host.apply_assignment(Assignment.model_validate(raw_assignment), plan_version)
         except (GuthiError, ValueError) as error:
@@ -410,17 +470,21 @@ class NodeRuntime:
     def _start_loop(self, interval_s: float, action: Callable[[], Awaitable[None]]) -> None:
         """Run action every interval_s; failures are logged and the loop continues."""
         assert self._adapters is not None
-        clock = self._adapters.clock
+        name = getattr(action, "__name__", "loop")
+        self._start_task(run_periodically(self._adapters.clock, interval_s, action, name))
 
-        async def loop() -> None:
-            while True:
-                await clock.sleep(interval_s)
-                try:
-                    await action()
-                except Exception as error:  # noqa: BLE001 - one failed beat never stops a node
-                    logger.warning(event_names.NODE_LOOP_FAILED, error=repr(error))
+    def _start_task(self, work: Coroutine[Any, Any, None]) -> None:
+        self._loops.append(asyncio.create_task(work))
 
-        self._loops.append(asyncio.create_task(loop()))
+    @staticmethod
+    def _discard_result(
+        action: Callable[[], Awaitable[object]],
+    ) -> Callable[[], Awaitable[None]]:
+        async def run() -> None:
+            await action()
+
+        run.__name__ = getattr(action, "__name__", "loop")
+        return run
 
     def _get_profile(self) -> NodeProfile:
         assert self.profile is not None

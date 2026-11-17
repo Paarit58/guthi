@@ -1,0 +1,16 @@
+# 8 real nodes on one machine for 30 minutes, with churn (technical doc, Configuration).
+mode: emulate
+seed: 42
+duration_s: 1800
+nodes:
+  - {count: 1, region_id: ktm, hardware: mac_16, coordinator: true, churn: false}
+  - {count: 2, region_id: ktm, hardware: cpu_laptop}
+  - {count: 2, region_id: pkr, hardware: mac_16}
+  - {count: 2, region_id: del, hardware: gpu_12}
+  - {count: 1, region_id: fra, hardware: gpu_24}
+churn: {mean_online_s: 1200, mean_offline_s: 300}
+workload:
+  rate_per_s: 0.2
+  question_source: catalogue_examples   # or benchmark_test (Phase 2)
+  region_mix: {ktm: 0.5, pkr: 0.3, del: 0.2}
+placement: {policy: gap_filling}

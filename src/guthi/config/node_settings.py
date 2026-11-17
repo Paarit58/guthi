@@ -26,7 +26,29 @@ class RegistrySettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    kind: Literal["hivemind", "in_memory"] = "hivemind"
+    # in_memory: one process only; relay: the coordinator keeps it (no Hivemind, e.g. Windows)
+    kind: Literal["hivemind", "in_memory", "relay"] = "hivemind"
+    relay_address: str | None = None  # the coordinator's address, for kind relay
+
+
+class DhtSettings(BaseModel):
+    """Where this node's Hivemind DHT peer listens."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    listen_addresses: list[str] = Field(default_factory=lambda: ["/ip4/0.0.0.0/tcp/0"])
+
+
+class EmulationSettings(BaseModel):
+    """Set only on emulated nodes: network delay and hardware speed of a virtual machine."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    speed_factor: float = Field(default=1.0, gt=0)  # answers take compute_s x this
+    address_regions: dict[str, RegionId] = Field(default_factory=dict)  # every node's region
+    jitter_ratio: float = Field(default=0.1, ge=0)  # standard deviation / delay
+    loss_rate: float = Field(default=0.0, ge=0, lt=1)
+    seed: int = 0
 
 
 class RoutingSettings(BaseModel):
@@ -119,6 +141,8 @@ class NodeSettings(BaseSettings):
     coordinator: bool = False  # true on the bootstrap node
     roles: Literal["auto"] | frozenset[Role] = "auto"  # or a fixed set, e.g. [client]
     bootstrap_addresses: list[str] = Field(default_factory=list)  # DHT multiaddresses
+    regions_file: Path | None = None  # round-trip times between regions (configs/regions.yaml)
+    dht: DhtSettings = DhtSettings()
     hardware: HardwareSettings = HardwareSettings()
     embedder: EmbedderSettings = EmbedderSettings()
     model_server: ModelServerSettings = ModelServerSettings()
@@ -127,3 +151,4 @@ class NodeSettings(BaseSettings):
     host: HostSettings = HostSettings()
     placement: PlacementSettings = PlacementSettings()
     logging: LoggingSettings = LoggingSettings()
+    emulation: EmulationSettings | None = None  # set by guthi emulate for virtual nodes

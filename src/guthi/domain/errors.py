@@ -21,6 +21,10 @@ class ModelServerError(GuthiError):
     """The model server failed to load a model or generate an answer."""
 
 
+class RegistryError(GuthiError):
+    """The DHT noticeboard could not be started or reached."""
+
+
 class TransportError(GuthiError):
     """A call to another node failed; status_code is set when the node replied."""
 

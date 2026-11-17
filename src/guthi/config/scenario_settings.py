@@ -1,11 +1,12 @@
 """An emulation or simulation scenario: which nodes, how they churn, and the workload."""
 
 import math
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from guthi.config.node_settings import PlacementSettings
+from guthi.config.node_settings import EmbedderSettings, ModelServerSettings, PlacementSettings
 from guthi.domain.models.identifiers import RegionId
 
 
@@ -49,6 +50,35 @@ class WorkloadSettings(BaseModel):
         return self
 
 
+class NetworkSettings(BaseModel):
+    """Emulated network imperfections on top of the region delays."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    jitter_ratio: float = Field(default=0.1, ge=0)  # standard deviation / delay
+    loss_rate: float = Field(default=0.0, ge=0, lt=1)
+
+
+class HardwareClass(BaseModel):
+    """One kind of virtual machine (configs/hardware_classes.yaml)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accelerator: Literal["metal", "cuda", "rocm", "cpu"]
+    model_memory_gb: float = Field(gt=0)
+    speed_factor: float = Field(gt=0)  # answer time relative to mac_16 (1.0)
+
+
+class HardwareClassCatalogue(BaseModel):
+    """All hardware classes and the speed of the reference class."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reference_tokens_per_s: float = Field(gt=0)  # this machine on the smallest expert
+    reference_model_memory_gb: float = Field(default=1.0, gt=0)  # that expert's size
+    classes: dict[str, HardwareClass] = Field(min_length=1)
+
+
 class ScenarioSettings(BaseModel):
     """One experiment scenario (configs/scenarios/*.yaml)."""
 
@@ -61,6 +91,13 @@ class ScenarioSettings(BaseModel):
     churn: ChurnSettings
     workload: WorkloadSettings
     placement: PlacementSettings = PlacementSettings()
+    network: NetworkSettings = NetworkSettings()
+    registry_kind: Literal["hivemind", "relay"] = "hivemind"  # relay: no Hivemind (Windows)
+    model_server: ModelServerSettings = ModelServerSettings()  # replay for quick runs and CI
+    embedder: EmbedderSettings = EmbedderSettings()
+    regions_file: Path = Path("configs/regions.yaml")
+    hardware_classes_file: Path = Path("configs/hardware_classes.yaml")
+    catalogue_file: Path = Path("catalogue/experts.yaml")
 
     @model_validator(mode="after")
     def _check_exactly_one_coordinator(self) -> Self:

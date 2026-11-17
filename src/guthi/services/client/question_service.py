@@ -21,6 +21,7 @@ from guthi.observability import event_names
 from guthi.ports.clock import Clock
 from guthi.ports.embedder import Embedder
 from guthi.ports.transport import Transport
+from guthi.services.client.demand_recorder import DemandRecorder
 from guthi.services.client.latency_tracker import LatencyTracker
 from guthi.services.client.registry_cache import RegistryCache
 
@@ -48,7 +49,9 @@ class QuestionService:
         clock: Clock,
         default_deadline_s: float,
         combiner_reserve_s: float,
+        demand_recorder: DemandRecorder | None = None,
     ) -> None:
+        self._demand_recorder = demand_recorder
         self._catalogue = catalogue
         self._expert_vectors = dict(expert_vectors)
         self._embedder = embedder
@@ -79,6 +82,8 @@ class QuestionService:
         question_vector = (await self._embedder.embed([text]))[0]
         scores = self._matcher.score_expert_types(question_vector, self._expert_vectors)
         selected = self._selector.select_expert_types(scores)
+        if self._demand_recorder is not None:
+            self._demand_recorder.record_question(selected)
         try:
             choices = self._host_selector.select_hosts(
                 selected_expert_type_ids=selected,

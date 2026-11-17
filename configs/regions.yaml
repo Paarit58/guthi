@@ -1,0 +1,12 @@
+# Round-trip times between regions in milliseconds (one-way delay is half).
+# Starting assumptions; replace with real ping measurements when available.
+regions:
+  ktm: Kathmandu
+  pkr: Pokhara
+  del: Delhi
+  fra: Frankfurt
+round_trip_ms:
+  ktm: {ktm: 5, pkr: 20, del: 50, fra: 180}
+  pkr: {ktm: 20, pkr: 5, del: 60, fra: 190}
+  del: {ktm: 50, pkr: 60, del: 5, fra: 140}
+  fra: {ktm: 180, pkr: 190, del: 140, fra: 5}
