@@ -160,3 +160,8 @@ name = "services never import adapters, api or cli"
 type = "forbidden"
 source_modules = ["guthi.services"]
 forbidden_modules = ["guthi.adapters", "guthi.api", "guthi.cli"]
+# node_runtime.py is a composition root (it chooses the adapters), so it may wire them.
+ignore_imports = [
+    "guthi.services.node.node_runtime -> guthi.adapters.**",
+    "guthi.services.node.node_runtime -> guthi.api.**",
+]

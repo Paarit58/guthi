@@ -1,0 +1,246 @@
+"""The full ask flow on the user's own node: match, select, ask in parallel, combine."""
+
+import asyncio
+import uuid
+from collections.abc import Mapping
+
+import structlog
+
+from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
+from guthi.domain.catalogue.expert_prompt import build_expert_system_prompt
+from guthi.domain.combining.agreement_checker import AgreementChecker
+from guthi.domain.combining.combine_decision import NO_EXPERT_TEXT, CombineDecider
+from guthi.domain.combining.combiner_prompt import build_combiner_prompt
+from guthi.domain.errors import GuthiError, NoHostAvailableError
+from guthi.domain.models.answer import AnswerMethod, ExpertAnswer, FinalAnswer
+from guthi.domain.models.identifiers import ExpertTypeId, QuestionId
+from guthi.domain.routing.expert_matcher import ExpertMatcher
+from guthi.domain.routing.expert_selector import ExpertSelector
+from guthi.domain.routing.host_selector import HostChoice, HostSelector
+from guthi.observability import event_names
+from guthi.ports.clock import Clock
+from guthi.ports.embedder import Embedder
+from guthi.ports.transport import Transport
+from guthi.services.client.latency_tracker import LatencyTracker
+from guthi.services.client.registry_cache import RegistryCache
+
+GENERATE_PATH = "/v1/generate"
+
+logger = structlog.get_logger()
+
+
+class QuestionService:
+    """Answers one question within its deadline; the last combiner_reserve_s is for combining."""
+
+    def __init__(
+        self,
+        catalogue: ExpertCatalogue,
+        expert_vectors: Mapping[ExpertTypeId, list[float]],
+        embedder: Embedder,
+        matcher: ExpertMatcher,
+        selector: ExpertSelector,
+        host_selector: HostSelector,
+        agreement_checker: AgreementChecker,
+        decider: CombineDecider,
+        registry_cache: RegistryCache,
+        latency_tracker: LatencyTracker,
+        transport: Transport,
+        clock: Clock,
+        default_deadline_s: float,
+        combiner_reserve_s: float,
+    ) -> None:
+        self._catalogue = catalogue
+        self._expert_vectors = dict(expert_vectors)
+        self._embedder = embedder
+        self._matcher = matcher
+        self._selector = selector
+        self._host_selector = host_selector
+        self._agreement_checker = agreement_checker
+        self._decider = decider
+        self._registry_cache = registry_cache
+        self._latency_tracker = latency_tracker
+        self._transport = transport
+        self._clock = clock
+        self._default_deadline_s = default_deadline_s
+        self._combiner_reserve_s = combiner_reserve_s
+        self._avg_answer_tokens = {
+            t.expert_type_id: t.avg_answer_tokens for t in catalogue.list_expert_types()
+        }
+
+    async def ask(self, text: str, deadline_s: float | None = None) -> FinalAnswer:
+        """Return the final answer; never later than the deadline (plus the last network hop)."""
+        question_id = QuestionId(uuid.uuid4().hex)
+        started_s = self._clock.now_s()
+        deadline_s = deadline_s if deadline_s is not None else self._default_deadline_s
+        reserve_s = min(self._combiner_reserve_s, deadline_s / 2)
+        expert_end_s = started_s + deadline_s - reserve_s
+        final_end_s = started_s + deadline_s
+
+        question_vector = (await self._embedder.embed([text]))[0]
+        scores = self._matcher.score_expert_types(question_vector, self._expert_vectors)
+        selected = self._selector.select_expert_types(scores)
+        try:
+            choices = self._host_selector.select_hosts(
+                selected_expert_type_ids=selected,
+                scores=scores,
+                announcements=self._registry_cache.list_announcements(),
+                network_delays_s=self._latency_tracker.get_delays_s(),
+                avg_answer_tokens=self._avg_answer_tokens,
+                time_budget_s=expert_end_s - self._clock.now_s(),
+                excluded_node_ids=self._latency_tracker.list_penalised_node_ids(),
+            )
+        except NoHostAvailableError:
+            return self._finish(
+                question_id, NO_EXPERT_TEXT, AnswerMethod.TIMEOUT, [], [], started_s
+            )
+
+        answers = await self._ask_experts(question_id, text, choices, expert_end_s)
+        asked = [choice.expert_type_id for choice in choices]
+        answered = [answer.expert_type_id for answer in answers]
+
+        is_agreed = False
+        if len(answers) > 1:
+            is_agreed = await self._check_agreement(answers)
+        decision = self._decider.decide(answers, scores, is_agreed)
+        if not decision.should_call_combiner:
+            return self._finish(
+                question_id, decision.text, decision.method, asked, answered, started_s
+            )
+
+        combined = await self._ask_combiner(question_id, text, answers, final_end_s)
+        if combined is None:
+            decision = self._decider.decide_after_combiner_failure(decision)
+            return self._finish(
+                question_id, decision.text, decision.method, asked, answered, started_s
+            )
+        return self._finish(
+            question_id, combined.text, AnswerMethod.COMBINED, asked, answered, started_s
+        )
+
+    async def _ask_experts(
+        self, question_id: QuestionId, text: str, choices: list[HostChoice], end_s: float
+    ) -> list[ExpertAnswer]:
+        """Ask every chosen host at once; keep what arrives before the expert time is up."""
+        tasks = [
+            asyncio.create_task(
+                self._call_host(
+                    question_id,
+                    choice,
+                    build_expert_system_prompt(
+                        self._catalogue.get_expert_type(choice.expert_type_id)
+                    ),
+                    text,
+                    end_s,
+                )
+            )
+            for choice in choices
+        ]
+        done, pending = await asyncio.wait(tasks, timeout=max(end_s - self._clock.now_s(), 0))
+        for task in pending:
+            task.cancel()
+            self._latency_tracker.record_failure(choices[tasks.index(task)].node_id)
+        answers_by_task = {task: task.result() for task in done}
+        return [answer for task in tasks if (answer := answers_by_task.get(task)) is not None]
+
+    async def _ask_combiner(
+        self,
+        question_id: QuestionId,
+        text: str,
+        answers: list[ExpertAnswer],
+        end_s: float,
+    ) -> ExpertAnswer | None:
+        """Ask the nearest, least busy combiner; None if there is none in time or it fails."""
+        choice = self._host_selector.select_combiner_host(
+            announcements=self._registry_cache.list_announcements(),
+            network_delays_s=self._latency_tracker.get_delays_s(),
+            combiner_type_ids=[t.expert_type_id for t in self._catalogue.list_combiners()],
+            avg_answer_tokens=self._avg_answer_tokens,
+            time_budget_s=end_s - self._clock.now_s(),
+            excluded_node_ids=self._latency_tracker.list_penalised_node_ids(),
+        )
+        if choice is None:
+            logger.info(event_names.CLIENT_COMBINER_FAILED, question_id=question_id, reason="none")
+            return None
+        prompt = build_combiner_prompt(text, [(a.expert_type_id, a.text) for a in answers])
+        try:
+            return await asyncio.wait_for(
+                self._call_host(
+                    question_id, choice, prompt.system_prompt, prompt.user_prompt, end_s
+                ),
+                timeout=max(end_s - self._clock.now_s(), 0),
+            )
+        except TimeoutError:
+            self._latency_tracker.record_failure(choice.node_id)
+            logger.info(event_names.CLIENT_COMBINER_FAILED, question_id=question_id, reason="late")
+            return None
+
+    async def _call_host(
+        self,
+        question_id: QuestionId,
+        choice: HostChoice,
+        system_prompt: str,
+        user_prompt: str,
+        end_s: float,
+    ) -> ExpertAnswer | None:
+        """POST /v1/generate to one host; None (and the penalty box) on any failure."""
+        sent_s = self._clock.now_s()
+        time_budget_s = max(end_s - sent_s, 0.0)
+        body = {
+            "question_id": question_id,
+            "expert_type_id": choice.expert_type_id,
+            "system_prompt": system_prompt,
+            "user_prompt": user_prompt,
+            "time_budget_s": time_budget_s,
+        }
+        try:
+            reply = await self._transport.call(choice.address, GENERATE_PATH, body, time_budget_s)
+            answer = ExpertAnswer.model_validate(reply)
+        except (GuthiError, ValueError) as error:
+            self._latency_tracker.record_failure(choice.node_id)
+            logger.info(
+                event_names.CLIENT_EXPERT_FAILED,
+                question_id=question_id,
+                target_node_id=choice.node_id,
+                expert_type_id=choice.expert_type_id,
+                error=type(error).__name__,
+            )
+            return None
+        round_trip_s = self._clock.now_s() - sent_s
+        self._latency_tracker.record_delay(choice.node_id, round_trip_s - answer.latency_s)
+        return answer
+
+    async def _check_agreement(self, answers: list[ExpertAnswer]) -> bool:
+        texts = [answer.text for answer in answers]
+        vectors = (
+            await self._embedder.embed(texts)
+            if self._agreement_checker.should_compare_embeddings(texts)
+            else None
+        )
+        return self._agreement_checker.are_in_agreement(texts, vectors)
+
+    def _finish(
+        self,
+        question_id: QuestionId,
+        text: str,
+        method: AnswerMethod,
+        asked: list[ExpertTypeId],
+        answered: list[ExpertTypeId],
+        started_s: float,
+    ) -> FinalAnswer:
+        final = FinalAnswer(
+            question_id=question_id,
+            text=text,
+            method=method,
+            experts_asked=asked,
+            experts_answered=answered,
+            latency_s=self._clock.now_s() - started_s,
+        )
+        logger.info(
+            event_names.CLIENT_QUESTION_ANSWERED,
+            question_id=question_id,
+            method=method,
+            experts_asked=asked,
+            experts_answered=answered,
+            latency_s=round(final.latency_s, 3),
+        )
+        return final
