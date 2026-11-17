@@ -1,0 +1,50 @@
+Write a Python function that checks whether a string is a palindrome.
+Why does my Python loop print the same value every time when I append lambdas to a list?
+How do I reverse a linked list in Java?
+What is the difference between a list and a tuple in Python?
+Write a SQL query to find the second highest salary in an employees table.
+How do I undo my last git commit but keep the changes?
+Explain what a race condition is and how to avoid it.
+My JavaScript fetch call returns a pending Promise. How do I get the actual data?
+Write a bash-free Python script that counts lines in every .txt file in a folder.
+What is the time complexity of binary search and why?
+How do I center a div horizontally and vertically with CSS?
+Fix this error: TypeError: 'NoneType' object is not subscriptable.
+What is the difference between a process and a thread?
+How do I read a CSV file into a pandas DataFrame and drop empty rows?
+Write a function in C that swaps two integers using pointers.
+What does the async keyword do in Python?
+How do I create a REST API endpoint with FastAPI that returns JSON?
+Explain dependency injection with a small example.
+Why is my React component re-rendering in an infinite loop?
+How can I merge two sorted arrays into one sorted array efficiently?
+What is a hash table and how does it handle collisions?
+Write a regular expression that matches a valid email address.
+How do I resolve a merge conflict in git?
+What is the difference between == and is in Python?
+How do I write a unit test with pytest for a function that raises an exception?
+Explain the difference between TCP and UDP for a programmer.
+Write a Python generator that yields Fibonacci numbers.
+What does "segmentation fault" mean in a C program?
+How do I make an HTTP request with a timeout in Go?
+Convert this for loop into a list comprehension: result = [] then for x in nums: if x > 0: result.append(x * 2).
+What are Docker volumes and when should I use them?
+How do I find memory leaks in a Node.js application?
+Write a function that returns the most frequent element in a list.
+What is the difference between an abstract class and an interface?
+How do I sort a list of dictionaries by a key in Python?
+Explain Big O notation with examples of O(1), O(n) and O(n log n).
+How do I handle exceptions properly in an async Python function?
+Write a SQL query that counts orders per customer and shows only customers with more than 5 orders.
+What is a closure in JavaScript?
+How do I implement a stack using two queues?
+My Python script is slow when concatenating strings in a loop. Why, and how do I fix it?
+What is recursion, and how do I avoid a stack overflow?
+How do I set environment variables for a Python app without hard-coding secrets?
+Write a breadth-first search for a graph given as an adjacency list.
+What is the difference between git rebase and git merge?
+How do I type-hint a function that takes a callback in Python?
+Explain what an index does in a database and when it slows things down.
+How do I parse JSON in Rust with serde?
+Write a function that validates a Sudoku board.
+What is the difference between unit tests and integration tests?

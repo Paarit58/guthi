@@ -10,7 +10,8 @@ all real work is direct HTTP. Models run in Ollama. Python 3.11+, managed with u
 - Logic, flows, prompts, parameters: docs/design/how-it-works.md (source of truth)
 - Libraries, repository structure, code conventions: docs/design/technical-implementation.md
   (if it disagrees with how-it-works.md, how-it-works.md wins)
-- The current task: docs/tasks/step-XX-*.md
+- The current task group: one or more docs/tasks/step-XX-*.md files built together
+  (groups: 1+2, 3+4, 5, 6+7, 8+9, 10+11+12)
 
 ## Layer rules (enforced by import-linter)
 - src/guthi/domain: pure rules and data. No I/O, no network, no Ollama, no Hivemind,
@@ -39,9 +40,10 @@ all real work is direct HTTP. Models run in Ollama. Python 3.11+, managed with u
 - Layer rules: uv run lint-imports
 
 ## How to work
-- Work only on the current task file. Do not change files outside its scope.
-- Write a plan before code. For domain code, write tests first.
-- A task is done only when all its acceptance checks pass.
+- Work only on the current task group. Do not change files outside its scope.
+- Write one plan for the whole group before code. For domain code, write tests first.
+- A group is done only when the acceptance checks of every task in it pass.
+  One branch and one pull request per group.
 - Cross-platform: pathlib only, no shell commands, subprocess with sys.executable.
 - Never call a real Ollama in unit or integration tests; use ReplayModelServer.
   Tests that need Ollama are marked @pytest.mark.ollama.

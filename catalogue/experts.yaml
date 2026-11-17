@@ -1,0 +1,47 @@
+# The expert catalogue shipped with every node (how-it-works.md, "The expert catalogue").
+# Order matters: placement fills missing types in this order.
+# Variants are listed smallest first; memory_gb is the approximate 4-bit size in Ollama
+# (check with `ollama list` after pulling).
+# avg_answer_tokens are starting values; they are updated from real answers later.
+experts:
+  - id: general
+    description: "general knowledge, everyday questions, explanations, writing and reasoning"
+    role: expert
+    variants:                    # qwen3 runs with thinking mode off
+      - {ollama: "qwen3:1.7b", memory_gb: 1.4}
+      - {ollama: "qwen3:4b", memory_gb: 2.5}
+    examples_file: examples/general.txt
+    avg_answer_tokens: 250
+
+  - id: math
+    description: "arithmetic, algebra, word problems and step-by-step calculation"
+    role: expert
+    variants:
+      - {ollama: "qwen2-math:1.5b", memory_gb: 1.0}
+    examples_file: examples/math.txt
+    avg_answer_tokens: 250
+
+  - id: code
+    description: "programming, writing and debugging code, algorithms and software tools"
+    role: expert
+    variants:
+      - {ollama: "qwen2.5-coder:1.5b", memory_gb: 1.1}
+      - {ollama: "qwen2.5-coder:3b", memory_gb: 2.0}
+    examples_file: examples/code.txt
+    avg_answer_tokens: 300
+
+  - id: medical
+    description: "diseases, symptoms, medicines, dosage and health advice"
+    role: expert
+    variants:
+      - {ollama: "medgemma1.5:4b", memory_gb: 3.3}
+    examples_file: examples/medical.txt
+    avg_answer_tokens: 300
+
+  - id: combiner
+    description: "reading several answers and writing the best final answer"
+    role: combiner               # never matched to questions, so no examples
+    variants:
+      - {ollama: "qwen3:4b", memory_gb: 2.5}
+      - {ollama: "qwen2.5:7b", memory_gb: 4.7}
+    avg_answer_tokens: 300

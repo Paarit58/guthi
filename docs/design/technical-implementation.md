@@ -297,7 +297,7 @@ class ExpertType(BaseModel):
     description: str
     role: ExpertRole
     variants: list[ExpertVariant]     # smallest first
-    examples_file: str
+    examples_file: str | None         # required for experts; combiners have none
     avg_answer_tokens: int
 
 # expert_announcement.py  (DHT: experts/<type>/<id>)

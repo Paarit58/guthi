@@ -1,0 +1,35 @@
+# Settings of one real node. Every value here is the default.
+# GUTHI_ environment variables override any field, e.g. GUTHI_PORT=8101;
+# nested fields use __, e.g. GUTHI_ROUTING__DEADLINE_S=30.
+swarm_name: guthi-dev
+node_id: auto                 # created and stored on first run
+region_id: ktm
+port: 8100
+share: true                   # the owner allows hosting
+coordinator: false            # true on the bootstrap node
+roles: auto                   # or a list, e.g. [client]
+bootstrap_addresses: []       # e.g. ["/ip4/192.168.1.10/tcp/31337/p2p/QmBootstrapPeerId"]
+model_server:
+  kind: ollama                # ollama | replay
+  url: http://127.0.0.1:11434
+  max_loaded_models: 2
+registry:
+  kind: hivemind              # hivemind | in_memory
+routing:
+  deadline_s: 20
+  combiner_reserve_s: 6
+  max_expert_types: 3
+  selection_rule: ratio       # ratio | gap (default fixed in step 8)
+  selection_ratio: 0.8
+  selection_gap: 0.05
+  agreement_similarity: 0.9
+  penalty_box_s: 30
+host:
+  safety_cap_tokens: 1024
+placement:
+  policy: gap_filling         # gap_filling | random | coverage (research layer)
+  combiners_required: 2
+  demand_window_s: 3600
+logging:
+  directory: data/logs
+  level: INFO
