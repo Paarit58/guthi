@@ -5,6 +5,9 @@ from collections.abc import Sequence
 from guthi.domain.models.expert_type import ExpertRole, ExpertType
 from guthi.domain.models.identifiers import ExpertTypeId
 
+# The type added as a second opinion and tried first as a replacement.
+GENERAL_EXPERT_TYPE_ID = ExpertTypeId("general")
+
 
 class ExpertCatalogue:
     """The fixed list of expert types every node ships with."""

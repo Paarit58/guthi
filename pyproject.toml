@@ -70,6 +70,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["guthi"]
+known-local-folder = ["tests"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]

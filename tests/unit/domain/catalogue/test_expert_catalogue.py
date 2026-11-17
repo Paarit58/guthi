@@ -1,11 +1,12 @@
 """Tests for ExpertCatalogue."""
 
 import pytest
-from tests.factories import make_expert_type
 
 from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
 from guthi.domain.models.expert_type import ExpertRole
 from guthi.domain.models.identifiers import ExpertTypeId
+
+from tests.factories import make_expert_type
 
 
 @pytest.fixture
