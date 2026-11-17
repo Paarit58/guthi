@@ -2,10 +2,11 @@
 
 import pytest
 from pydantic import ValidationError
-from tests.factories import make_expert_type
 
 from guthi.domain.models.expert_type import ExpertRole, ExpertType, ExpertVariant
 from guthi.domain.models.identifiers import ExpertTypeId
+
+from tests.factories import make_expert_type
 
 
 def test_rejects_negative_memory_when_creating_variant() -> None:

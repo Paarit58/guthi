@@ -1,8 +1,8 @@
 """Tests for the expert system prompt."""
 
-from tests.factories import make_expert_type
-
 from guthi.domain.catalogue.expert_prompt import build_expert_system_prompt
+
+from tests.factories import make_expert_type
 
 
 def test_builds_prompt_from_description() -> None:

@@ -426,7 +426,7 @@ class Clock(Protocol):
     async def sleep(self, seconds: float) -> None: ...
 ```
 
-**OllamaModelServer** calls Ollama with httpx: `POST /api/chat` with `stream: false`, `think: false` for qwen3 models, and `options: {temperature: 0, num_predict}`. It reads `prompt_eval_count`, `eval_count` and `eval_duration`. `ensure_loaded` pulls a missing model (`POST /api/pull`) and warms it with a one-token request; `loaded_models` reads `GET /api/ps`. The node sets `OLLAMA_MAX_LOADED_MODELS` so its assigned models stay in memory.
+**OllamaModelServer** calls Ollama with httpx: `POST /api/chat` with `stream: false`, `think: false` for qwen3 models, and `options: {temperature: 0, num_predict}`. It reads `prompt_eval_count`, `eval_count`, `prompt_eval_duration` and `eval_duration`; `compute_s` is the sum of the two durations, so replay also covers reading long prompts (the combiner). Requests send `keep_alive: -1` so an assigned model stays loaded until `unload` (`keep_alive: 0`). `ensure_loaded` pulls a missing model (`POST /api/pull`) and warms it with a one-token request; `loaded_models` reads `GET /api/ps`. The node sets `OLLAMA_MAX_LOADED_MODELS` so its assigned models stay in memory.
 
 **HivemindRegistry** wraps `hivemind.DHT`: `put` maps to `store(full_key, value, expiration_time=get_dht_time() + ttl_s, subkey=subkey)` and `get` returns the unexpired subkeys. It adds the prefix `guthi/<swarm_name>/` to every key, so test swarms on one machine never mix; all other code uses the short key names. Hivemind's calls block, so the adapter runs them through `asyncio.to_thread`.
 
@@ -545,6 +545,8 @@ The rules live in `domain/combining/`; the reasons and the exact combiner prompt
 | Option | The letter after "Answer:"; otherwise the last standalone A to D. |
 | Free text | No value; agreement uses embedding similarity. |
 
+The fallbacks (last number, last standalone A to D) apply only when the answer kind is known, as in benchmark scoring. For agreement between experts the kind is unknown, so only a value after a marker counts; otherwise almost every free-text answer would yield some number. Experts are prompted to end with `Answer: <value>`, so short answers still compare by value.
+
 **Expert prompt** (`domain/catalogue/expert_prompt.py`), the same for every type: *"You are an assistant specialised in {description}. Answer the question clearly and correctly. If it asks for a number or an option, end with 'Answer: \<value>'."* The user prompt is the question (with the options for multiple choice).
 
 **Combiner prompt** (`domain/combining/combiner_prompt.py`): exactly the text in the logic doc.
@@ -586,6 +588,8 @@ A host for which nothing fits stays client-only: `/v1/join` returns no assignmen
 **Types that fit nowhere in a region.** If no live host in region r can run a type (for example the 3.3 GB medical model in a region of small laptops), the coordinator lists it in `plan.missing[r]`. Gap filling skips it there, and clients reach a copy in the nearest region through the normal estimate. Experiments report the share of questions affected.
 
 **RepairPlanner** (`repair_planner.py`): when a host departs, act only if it held the only copy of a type in its region. Pick a replacement in that region that fits, preferring a host with free memory, then a host whose current type has another copy in the region. If none, use the nearest region by the delay table. Send `POST /v1/assign` and update the plan. If no host anywhere fits, add the type to `plan.missing`.
+
+**One expert per host.** `/v1/assign` replaces a host's model (make-before-break), so placement and repair treat each host as running one model: a joining host has its full model memory free, and "a host with free memory" in repair means a live host with no assignment. `missing_type_finder.py` computes `plan.missing`: per region with live hosts, the expert types no host there runs or could run.
 
 **RandomPolicy** (`random_policy.py`, baseline): a random type that fits, from the seeded generator.
 
@@ -853,7 +857,7 @@ No abbreviations except widely known ones (`id`, `dht`, `http`, `api`, `rtt`): `
 5. **Services and adapters are async.** Blocking calls (Hivemind, embeddings, large file writes) go through `asyncio.to_thread`. One shared `httpx.AsyncClient` per node; every network call has a timeout derived from the deadline.
 6. **Dependency injection through constructors.** No global singletons. Adapters are chosen in exactly three composition roots: `node_runtime.py` (real node), `swarm_launcher.py` (emulation), `simulation_engine.py` (simulation).
 7. **Configuration only through pydantic settings.** No hard-coded paths, ports or numbers in logic; every default lives in a settings class with a comment explaining it. Environment variables with the prefix `GUTHI_` override fields.
-8. **Errors:** domain exceptions live in `domain/errors.py` (`NoHostAvailableError`, `DeadlineExceededError`, `ExpertNotLoadedError`). Adapters catch technology errors (httpx, Hivemind, Ollama) and re-raise domain errors, so services never handle a library exception directly. Background loops log and continue; one failed heartbeat never stops a node.
+8. **Errors:** domain exceptions live in `domain/errors.py` (`NoHostAvailableError`, `DeadlineExceededError`, `ExpertNotLoadedError`, `ModelServerError`, and `TransportError` with the status code when the node replied). Adapters catch technology errors (httpx, Hivemind, Ollama) and re-raise domain errors, so services never handle a library exception directly. Background loops log and continue; one failed heartbeat never stops a node.
 9. **Logging:** structlog JSON lines with `ts`, `node_id`, `event` and the relevant ids (`question_id`, `expert_type_id`, `plan_version`). Event names come from `observability/event_names.py`. No `print` outside the CLI.
 10. **Types everywhere;** `mypy --strict` on `domain/` and `ports/`, normal mode elsewhere. Use `X | None` and built-in generics.
 
