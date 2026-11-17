@@ -19,7 +19,7 @@ coverage.xml
 htmlcov/
 
 # Run data, logs, caches and traces
-data/
+/data/
 
 # Editors and OS
 .vscode/

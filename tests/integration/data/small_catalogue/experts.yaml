@@ -1,0 +1,23 @@
+# A 3-type catalogue for the DHT test: with combiner, general and math filled, a fourth
+# host becomes a second general copy, which repair can move when math departs.
+experts:
+  - id: general
+    description: "general knowledge and everyday questions"
+    role: expert
+    variants:
+      - {ollama: "qwen3:1.7b", memory_gb: 1.4}
+    examples_file: examples/general.txt
+    avg_answer_tokens: 250
+  - id: math
+    description: "arithmetic and word problems"
+    role: expert
+    variants:
+      - {ollama: "qwen2-math:1.5b", memory_gb: 1.0}
+    examples_file: examples/math.txt
+    avg_answer_tokens: 250
+  - id: combiner
+    description: "reading several answers and writing the best final answer"
+    role: combiner
+    variants:
+      - {ollama: "qwen3:4b", memory_gb: 2.5}
+    avg_answer_tokens: 300
