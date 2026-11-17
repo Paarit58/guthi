@@ -18,6 +18,7 @@ class ModelServerSettings(BaseModel):
     kind: Literal["ollama", "replay"] = "ollama"
     url: str = "http://127.0.0.1:11434"  # Ollama's default local address
     max_loaded_models: int = Field(default=2, ge=1)  # assigned expert + one during a swap
+    replay_file: Path | None = None  # JSON lines of recorded answers (kind: replay)
 
 
 class RegistrySettings(BaseModel):
@@ -68,6 +69,27 @@ class PlacementSettings(BaseModel):
     demand_window_s: float = Field(default=3600, gt=0)  # last hour of demand for extra copies
 
 
+class HardwareSettings(BaseModel):
+    """Optional overrides of what the node measures about itself (tests, emulation)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    accelerator: Literal["auto", "metal", "cuda", "rocm", "cpu"] = "auto"
+    gpu_memory_gb: float | None = Field(default=None, gt=0)  # needed for cuda/rocm
+    model_memory_gb: float | None = Field(default=None, ge=0)  # skip the memory rule
+    tokens_per_s: float | None = Field(default=None, ge=0)  # skip the self-benchmark
+    benchmark_model_memory_gb: float | None = Field(default=None, gt=0)  # with tokens_per_s
+
+
+class EmbedderSettings(BaseModel):
+    """Which embedder turns questions and examples into vectors."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["sentence_transformer", "hashing"] = "sentence_transformer"
+    model_name: str = "all-MiniLM-L6-v2"  # about 90 MB, runs on CPU
+
+
 class LoggingSettings(BaseModel):
     """Where and how much the node logs."""
 
@@ -90,11 +112,15 @@ class NodeSettings(BaseSettings):
     swarm_name: str = Field(default="guthi-dev", min_length=1)  # prefix for every DHT key
     node_id: str = Field(default="auto", min_length=1)  # "auto": created and stored on first run
     region_id: RegionId = Field(default=RegionId("ktm"), min_length=1)
+    listen_host: str = "127.0.0.1"  # address the HTTP API binds to and announces
     port: int = Field(default=8100, ge=1, le=65535)
+    data_directory: Path = Path("data")  # node id file and expert vector cache
     share: bool = True  # the owner allows hosting
     coordinator: bool = False  # true on the bootstrap node
     roles: Literal["auto"] | frozenset[Role] = "auto"  # or a fixed set, e.g. [client]
     bootstrap_addresses: list[str] = Field(default_factory=list)  # DHT multiaddresses
+    hardware: HardwareSettings = HardwareSettings()
+    embedder: EmbedderSettings = EmbedderSettings()
     model_server: ModelServerSettings = ModelServerSettings()
     registry: RegistrySettings = RegistrySettings()
     routing: RoutingSettings = RoutingSettings()

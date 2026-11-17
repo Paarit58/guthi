@@ -391,7 +391,7 @@ Five small Protocols in `src/guthi/ports/` connect the domain and services to th
 | ModelServer | OllamaModelServer | OllamaModelServer (one shared Ollama) + HardwareEmulator padding | ReplayModelServer (recorded answers) |
 | Registry | HivemindRegistry | HivemindRegistry on localhost | InMemoryRegistry (same expiry rules) |
 | Transport | HttpTransport | EmulatedTransport (region delay, jitter, loss) | SimPy timeouts in the simulator; in-process calls in tests |
-| Embedder | SentenceTransformerEmbedder | SentenceTransformerEmbedder | Precomputed question vectors |
+| Embedder | SentenceTransformerEmbedder | SentenceTransformerEmbedder (HashingEmbedder for quick runs) | Precomputed question vectors; HashingEmbedder (bag of words, no torch) in CI |
 | Clock | SystemClock | SystemClock | SimulatedClock (SimPy `env.now`); FakeClock in tests |
 
 ```python
@@ -484,7 +484,7 @@ Each node runs one FastAPI app; routers are mounted only for the roles it holds.
 - Generation stops at the model's natural end or the safety cap (about 1,024 tokens).
 - The combiner is called through the same endpoint with `expert_type_id: combiner`; the client builds the combiner prompt.
 
-**`/v1/assign`** loads the new model first, starts announcing it, then unloads the old one (make-before-break).
+**`/v1/assign`** replies `{}` at once and loads in the background (a pull can take minutes): it loads the new model first, starts announcing it, then unloads the old one (make-before-break). Plans older than the host's current version are ignored.
 
 ## Node lifecycle and roles
 
@@ -506,6 +506,8 @@ Each node runs one FastAPI app; routers are mounted only for the roles it holds.
 | Client | Always on |
 | Host | `share: true` and at least one expert variant passes the fit check (memory and speed; see Placement). The coordinator makes the final call on `/v1/join`. |
 | Coordinator | Started with `--coordinator` (the bootstrap node). One coordinator in the MVP; no automatic takeover. |
+
+`node_runtime.py` is a composition root inside `services/`, so import-linter has one exception: it alone may import `adapters` and `api`. Key names and refresh/expiry times live in `domain/registry_keys.py`. Step 5 already runs the host announcement (5 s), coordinator entry (10 s) and client cache (2 s) loops, since a node is unusable without them; step 6 adds the rest. The `hardware` settings can replace measured memory and speed (tests, emulation), and the client caps the combiner reserve at half the deadline for very short deadlines.
 
 The settings can force roles (`roles: [client]`) for experiments. Sharing is never turned on automatically: the owner decides whether to share; the system decides what to host.
 
@@ -711,16 +713,27 @@ All settings are YAML files validated by pydantic-settings at startup. Environme
 swarm_name: guthi-dev
 node_id: auto                 # created and stored on first run
 region_id: ktm
+listen_host: 127.0.0.1        # address the HTTP API binds to and announces
 port: 8100
+data_directory: data          # node id file and expert vector cache
 share: true                   # the owner allows hosting
 coordinator: false            # true on the bootstrap node
 roles: auto                   # or a list, e.g. [client]
-bootstrap_addresses:
-  - /ip4/192.168.1.10/tcp/31337/p2p/QmBootstrapPeerId
+bootstrap_addresses: []       # e.g. ["/ip4/192.168.1.10/tcp/31337/p2p/QmBootstrapPeerId"]
+hardware:                     # leave null to measure; set to override (tests, emulation)
+  accelerator: auto           # auto | metal | cuda | rocm | cpu
+  gpu_memory_gb: null         # needed for cuda / rocm
+  model_memory_gb: null
+  tokens_per_s: null          # set to skip the self-benchmark
+  benchmark_model_memory_gb: null
+embedder:
+  kind: sentence_transformer  # sentence_transformer | hashing (no torch; tests, CI)
+  model_name: all-MiniLM-L6-v2
 model_server:
   kind: ollama                # ollama | replay
   url: http://127.0.0.1:11434
   max_loaded_models: 2
+  replay_file: null            # recorded answers for kind: replay
 registry:
   kind: hivemind              # hivemind | in_memory
 routing:
