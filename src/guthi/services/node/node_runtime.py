@@ -89,8 +89,10 @@ DHT_ADDRESSES_FILE_NAME = "dht_addresses.txt"  # this node's DHT multiaddresses,
 JOIN_TIMEOUT_S = 30.0
 LEAVE_TIMEOUT_S = 3.0
 RANDOM_POLICY_SEED = 0  # emulation and simulation pass the scenario seed instead
+# Hosts learn their speed from answers, so the default recording must have a realistic
+# speed (100 tokens/s), or replay hosts soon look too slow for any budget (decisions D42).
 REPLAY_DEFAULT_RESULT = GenerateResult(
-    text="This is a recorded answer.", prompt_tokens=10, output_tokens=10, compute_s=0.5
+    text="This is a recorded answer.", prompt_tokens=50, output_tokens=200, compute_s=2.0
 )
 
 logger = structlog.get_logger()

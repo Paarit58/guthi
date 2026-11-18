@@ -13,7 +13,7 @@ from guthi.domain.combining.combine_decision import NO_EXPERT_TEXT, CombineDecid
 from guthi.domain.combining.combiner_prompt import build_combiner_prompt
 from guthi.domain.errors import GuthiError, NoHostAvailableError
 from guthi.domain.models.answer import AnswerMethod, ExpertAnswer, FinalAnswer
-from guthi.domain.models.identifiers import ExpertTypeId, QuestionId
+from guthi.domain.models.identifiers import ExpertTypeId, NodeId, QuestionId
 from guthi.domain.routing.expert_matcher import ExpertMatcher
 from guthi.domain.routing.expert_selector import ExpertSelector
 from guthi.domain.routing.host_selector import HostChoice, HostSelector
@@ -26,6 +26,7 @@ from guthi.services.client.latency_tracker import LatencyTracker
 from guthi.services.client.registry_cache import RegistryCache
 
 GENERATE_PATH = "/v1/generate"
+MAX_ATTEMPTS_PER_TYPE = 2  # the chosen host, then the next-best one if it failed
 
 logger = structlog.get_logger()
 
@@ -126,9 +127,10 @@ class QuestionService:
         self, question_id: QuestionId, text: str, choices: list[HostChoice], end_s: float
     ) -> list[ExpertAnswer]:
         """Ask every chosen host at once; keep what arrives before the expert time is up."""
+        current_node_ids = [[choice.node_id] for choice in choices]  # updated on retry
         tasks = [
             asyncio.create_task(
-                self._call_host(
+                self._call_with_retry(
                     question_id,
                     choice,
                     build_expert_system_prompt(
@@ -136,14 +138,15 @@ class QuestionService:
                     ),
                     text,
                     end_s,
+                    current_node_ids[index],
                 )
             )
-            for choice in choices
+            for index, choice in enumerate(choices)
         ]
         done, pending = await asyncio.wait(tasks, timeout=max(end_s - self._clock.now_s(), 0))
         for task in pending:
             task.cancel()
-            self._latency_tracker.record_failure(choices[tasks.index(task)].node_id)
+            self._latency_tracker.record_failure(current_node_ids[tasks.index(task)][-1])
         answers_by_task = {task: task.result() for task in done}
         return [answer for task in tasks if (answer := answers_by_task.get(task)) is not None]
 
@@ -167,17 +170,56 @@ class QuestionService:
             logger.info(event_names.CLIENT_COMBINER_FAILED, question_id=question_id, reason="none")
             return None
         prompt = build_combiner_prompt(text, [(a.expert_type_id, a.text) for a in answers])
+        node_ids = [choice.node_id]
         try:
             return await asyncio.wait_for(
-                self._call_host(
-                    question_id, choice, prompt.system_prompt, prompt.user_prompt, end_s
+                self._call_with_retry(
+                    question_id, choice, prompt.system_prompt, prompt.user_prompt, end_s, node_ids
                 ),
                 timeout=max(end_s - self._clock.now_s(), 0),
             )
         except TimeoutError:
-            self._latency_tracker.record_failure(choice.node_id)
+            self._latency_tracker.record_failure(node_ids[-1])
             logger.info(event_names.CLIENT_COMBINER_FAILED, question_id=question_id, reason="late")
             return None
+
+    async def _call_with_retry(
+        self,
+        question_id: QuestionId,
+        first_choice: HostChoice,
+        system_prompt: str,
+        user_prompt: str,
+        end_s: float,
+        attempted_node_ids: list[NodeId],
+    ) -> ExpertAnswer | None:
+        """Call the chosen host; if it fails (for example it just left), try the next-best
+        host of the same type once, if one can still answer before end_s."""
+        choice: HostChoice | None = first_choice
+        for attempt in range(MAX_ATTEMPTS_PER_TYPE):
+            assert choice is not None
+            if attempt > 0:
+                attempted_node_ids.append(choice.node_id)
+            answer = await self._call_host(question_id, choice, system_prompt, user_prompt, end_s)
+            if answer is not None:
+                return answer
+            choice = self._host_selector.select_host_for_type(
+                expert_type_id=first_choice.expert_type_id,
+                announcements=self._registry_cache.list_announcements(),
+                network_delays_s=self._latency_tracker.get_delays_s(),
+                avg_answer_tokens=self._avg_answer_tokens,
+                time_budget_s=end_s - self._clock.now_s(),
+                excluded_node_ids=self._latency_tracker.list_penalised_node_ids()
+                | set(attempted_node_ids),
+            )
+            if choice is None:
+                return None
+            logger.info(
+                event_names.CLIENT_EXPERT_RETRIED,
+                question_id=question_id,
+                expert_type_id=first_choice.expert_type_id,
+                target_node_id=choice.node_id,
+            )
+        return None
 
     async def _call_host(
         self,

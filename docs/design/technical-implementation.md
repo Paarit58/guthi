@@ -526,6 +526,7 @@ The rules live in `domain/routing/`; the reasons are in the logic doc (Life of a
 3. **Estimate** (`latency_estimator.py`): `network delay + (queue_length + 1) × avg_answer_tokens ÷ tokens_per_s`. The client measures delay (running average of its own request times); hosts report queue and speed; the catalogue gives average answer length.
 4. **Choose hosts** (`host_selector.py`): for each type, the host with the lowest estimate. Skip hosts whose estimate exceeds the expert time budget (`deadline_s − combiner_reserve_s`, 20 − 6 = 14 s by default) and hosts in the 30 s penalty box. Hosts in other regions are allowed; their delay is part of the estimate.
 5. **Missing type**: if no host of a selected type fits the budget anywhere, drop that type. If fewer than 2 types remain, add the next best-scoring type that has a host in budget (general first). If none can be reached, return `timeout` with the text "No expert available right now".
+6. **Retry**: if a call fails (for example the host just left and its announcement has not expired yet), ask the next-best host of the same type once, if one can still answer in the remaining time. The same applies to the combiner. See `docs/decisions.md` D31.
 
 ## Combining on the client
 

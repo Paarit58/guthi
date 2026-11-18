@@ -44,4 +44,4 @@ experts:
     variants:
       - {ollama: "qwen3:4b", memory_gb: 2.5}
       - {ollama: "qwen2.5:7b", memory_gb: 4.7}
-    avg_answer_tokens: 300
+    avg_answer_tokens: 200       # one final answer, shorter than an expert's reasoning (decisions D10)

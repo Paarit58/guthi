@@ -11,6 +11,7 @@ from guthi.adapters.model_server.replay_model_server import ReplayModelServer
 from guthi.adapters.registry.in_memory_registry import InMemoryRegistry
 from guthi.adapters.transport.http_transport import HttpTransport
 from guthi.config.settings_loader import load_node_settings
+from guthi.domain.errors import TransportError
 from guthi.ports.model_server import GenerateResult
 from guthi.services.node.node_runtime import NodeAdapters, NodeRuntime
 
@@ -23,6 +24,7 @@ class InProcessTransport:
 
     def __init__(self) -> None:
         self._runtimes: dict[str, NodeRuntime] = {}
+        self.unreachable_addresses: set[str] = set()  # calls fail as if the node had left
 
     def register(self, runtime: NodeRuntime) -> None:
         self._runtimes[runtime.address] = runtime
@@ -30,6 +32,8 @@ class InProcessTransport:
     async def call(
         self, target_address: str, path: str, body: dict[str, Any], timeout_s: float
     ) -> dict[str, Any]:
+        if target_address.rstrip("/") in self.unreachable_addresses:
+            raise TransportError(f"{target_address} unreachable")
         runtime = self._runtimes[target_address.rstrip("/")]
         assert runtime.app is not None, f"{target_address} has not started"
         transport = httpx.ASGITransport(app=runtime.app)
