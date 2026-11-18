@@ -664,7 +664,7 @@ Step 8 records every model's answer to every benchmark question once. The traces
 | MedMCQA + MMLU medical subjects | medical | option | 100 from validation | 300 from test |
 | Code (later) | code | code | small held-out part | the rest |
 
-That is 1,200 questions in total. Calibration and test never overlap; each question gets a stable id (hash of benchmark name and original id); sampling uses a fixed seed. The sizes are settings and can be raised if the machine copes.
+That is 1,200 questions in total. MedMCQA publishes no test answers, so its validation split is divided in two by question id for calibration and test (`docs/decisions.md` D43); `guthi evaluate questions` samples and saves the questions without any model. Calibration and test never overlap; each question gets a stable id (hash of benchmark name and original id); sampling uses a fixed seed. The sizes are settings and can be raised if the machine copes.
 
 **Procedure (`evaluation/trace_collector.py`), resumable, one request at a time**
 

@@ -6,7 +6,12 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from guthi.config.node_settings import EmbedderSettings, ModelServerSettings, PlacementSettings
+from guthi.config.node_settings import (
+    EmbedderSettings,
+    ModelServerSettings,
+    PlacementSettings,
+    RoutingSettings,
+)
 from guthi.domain.models.identifiers import RegionId
 
 
@@ -29,6 +34,14 @@ class ChurnSettings(BaseModel):
 
     mean_online_s: float = Field(gt=0)
     mean_offline_s: float = Field(gt=0)
+    is_enabled: bool = True  # false: no node ever leaves (0% churn)
+
+    @property
+    def offline_share(self) -> float:
+        """Expected share of time a churning node is offline."""
+        if not self.is_enabled:
+            return 0.0
+        return self.mean_offline_s / (self.mean_online_s + self.mean_offline_s)
 
 
 class WorkloadSettings(BaseModel):
@@ -57,6 +70,7 @@ class NetworkSettings(BaseModel):
 
     jitter_ratio: float = Field(default=0.1, ge=0)  # standard deviation / delay
     loss_rate: float = Field(default=0.0, ge=0, lt=1)
+    delay_multiplier: float = Field(default=1.0, gt=0)  # x3: every round-trip time tripled
 
 
 class HardwareClass(BaseModel):
@@ -91,6 +105,7 @@ class ScenarioSettings(BaseModel):
     churn: ChurnSettings
     workload: WorkloadSettings
     placement: PlacementSettings = PlacementSettings()
+    routing: RoutingSettings = RoutingSettings()  # deadline etc. for every node
     network: NetworkSettings = NetworkSettings()
     registry_kind: Literal["hivemind", "relay"] = "hivemind"  # relay: no Hivemind (Windows)
     model_server: ModelServerSettings = ModelServerSettings()  # replay for quick runs and CI

@@ -1,0 +1,24 @@
+# B1: one node running one small general model; no network, no churn.
+# Run with: guthi evaluate run configs/scenarios/experiments/b1_single_general.yaml
+churn:
+  mean_offline_s: 300
+  mean_online_s: 1200
+  is_enabled: false
+duration_s: 1800
+mode: emulate
+nodes:
+- count: 1
+  region_id: ktm
+  hardware: mac_16
+  coordinator: true
+  churn: false
+placement:
+  policy: gap_filling
+  combiners_required: 0
+seed: 42
+workload:
+  question_source: benchmark_test
+  rate_per_s: 0.2
+  region_mix:
+    ktm: 1.0
+catalogue_file: catalogue/general_only.yaml

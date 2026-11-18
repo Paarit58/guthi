@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 from pydantic_settings import EnvSettingsSource
 
+from guthi.config.evaluation_settings import EvaluationSettings
 from guthi.config.node_settings import NodeSettings
 from guthi.config.scenario_settings import HardwareClassCatalogue, ScenarioSettings
 from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
@@ -44,6 +45,13 @@ def load_region_delays(regions_file: Path) -> dict[tuple[RegionId, RegionId], fl
         for to_region, round_trip_ms in row.items():
             delays[(RegionId(str(from_region)), RegionId(str(to_region)))] = float(round_trip_ms)
     return delays
+
+
+def load_evaluation_settings(evaluation_file: Path | None) -> EvaluationSettings:
+    """Read configs/evaluation.yaml (defaults when no file is given)."""
+    if evaluation_file is None:
+        return EvaluationSettings()
+    return EvaluationSettings.model_validate(_read_yaml_mapping(evaluation_file))
 
 
 def load_hardware_classes(hardware_classes_file: Path) -> HardwareClassCatalogue:

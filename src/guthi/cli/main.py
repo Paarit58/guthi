@@ -6,6 +6,7 @@ import typer
 
 from guthi.cli.ask_command import ask_question
 from guthi.cli.emulate_command import run_emulation
+from guthi.cli.evaluate_command import evaluate_app
 from guthi.cli.node_command import run_node
 
 app = typer.Typer(name="guthi", help="Guthi: a peer-to-peer swarm of small expert models.")
@@ -34,3 +35,4 @@ def run_main(
 app.command(name="node")(run_node)
 app.command(name="ask")(ask_question)
 app.command(name="emulate")(run_emulation)
+app.add_typer(evaluate_app)
