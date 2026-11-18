@@ -78,6 +78,16 @@ class NodeProcess:
         self.log.close()
 
 
+def wait_for_assignment(coordinator: NodeProcess, node_id: str, timeout_s: float = 30) -> None:
+    """A node serves HTTP before it has joined, so wait for its entry in the plan."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if node_id in read_plan(coordinator):
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"{node_id} got no assignment: {read_plan(coordinator)}")
+
+
 def read_plan(coordinator: NodeProcess) -> dict[str, str]:
     plan = httpx.get(coordinator.address + "/v1/plan", timeout=5).json()
     return {a["node_id"]: a["expert_type_id"] for a in plan["assignments"]}
@@ -90,13 +100,15 @@ def test_killed_host_is_detected_and_replaced(tmp_path: Path) -> None:
         coordinator = NodeProcess("coord", 9301, tmp_path / "coord", coordinator=True)
         nodes.append(coordinator)
         coordinator.wait_until_healthy()
+        wait_for_assignment(coordinator, "coord")
         dht_addresses = (tmp_path / "coord" / "dht_addresses.txt").read_text("utf-8").split()
         for index, name in enumerate(["general-a", "math", "general-b"]):
             node = NodeProcess(
                 name, 9302 + index, tmp_path / name, bootstrap_addresses=dht_addresses
             )
             nodes.append(node)
-            node.wait_until_healthy()  # one at a time, so placement order is fixed
+            node.wait_until_healthy()
+            wait_for_assignment(coordinator, name)  # one at a time, so placement order is fixed
 
         assert read_plan(coordinator) == {
             "coord": "combiner",
