@@ -18,12 +18,14 @@ from guthi.config.settings_loader import (
     load_expert_catalogue,
 )
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
+from guthi.evaluation.baselines import PETALS_70B_REFERENCE, compute_single_model_baseline
 from guthi.evaluation.benchmark_loader import BenchmarkLoader, BenchmarkQuestion
 from guthi.evaluation.experiment_runner import DEFAULT_SEED_COUNT, ExperimentRunner
 from guthi.evaluation.result_plots import load_experiments, plot_experiments
 from guthi.evaluation.trace_collector import TraceCollector
 from guthi.evaluation.trace_report import build_trace_report
 from guthi.evaluation.trace_store import TraceStore
+from guthi.evaluation.validation_report import build_validation_report
 from guthi.observability.logging_setup import configure_logging
 from guthi.ports.embedder import Embedder
 from guthi.services.node.expert_vector_builder import build_expert_vectors
@@ -84,18 +86,69 @@ def run_experiment(
 
 @evaluate_app.command(name="plot")
 def plot_results(
-    run_ids: Annotated[list[str], typer.Argument(help="Experiment ids under data/experiments.")],
+    run_ids: Annotated[
+        list[str],
+        typer.Argument(
+            help="Experiment ids under data/experiments, run folders, or sweep folders."
+        ),
+    ],
     output: Annotated[Path, typer.Option(help="Where the charts go.")] = Path(
         "data/reports/charts"
     ),
+    with_baselines: Annotated[
+        bool, typer.Option(help="Add B1 (from traces) and B5 (reference values).")
+    ] = False,
+    config: ConfigOption = DEFAULT_EVALUATION_FILE,
 ) -> None:
-    """Draw the result charts for these experiments."""
-    directories = [DEFAULT_EXPERIMENTS_DIRECTORY / run_id for run_id in run_ids]
+    """Draw the result charts for these experiments, simulations or sweeps."""
+    directories = _resolve_run_directories(run_ids)
     missing = [d for d in directories if not (d / "metrics.json").exists()]
     if missing:
         raise typer.BadParameter(f"no metrics.json in: {', '.join(map(str, missing))}")
-    for path in plot_experiments(load_experiments(directories), output):
+    references = []
+    if with_baselines:
+        settings = load_evaluation_settings(config)
+        single = compute_single_model_baseline(
+            TraceStore(settings.traces_directory), load_expert_catalogue(settings.catalogue_file)
+        )
+        if single:
+            references.append(single)
+        accuracies = list(PETALS_70B_REFERENCE["accuracy_by_set"].values())
+        references.append(
+            {"label": PETALS_70B_REFERENCE["label"], "accuracy": sum(accuracies) / len(accuracies)}
+        )
+    for path in plot_experiments(load_experiments(directories), output, references):
         typer.echo(str(path))
+
+
+@evaluate_app.command(name="validate")
+def validate_simulator(
+    emulation: Annotated[str, typer.Argument(help="Emulation experiment id or folder.")],
+    simulation: Annotated[Path, typer.Argument(help="Simulation run folder of the same scenario.")],
+    output: Annotated[Path, typer.Option(help="Report file.")] = Path("data/reports/validation.md"),
+) -> None:
+    """Compare simulation with emulation and write the validation report."""
+    report, is_within = build_validation_report(
+        _resolve_run_directories([emulation])[0], simulation
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(report, encoding="utf-8")
+    typer.echo(f"wrote {output}: simulator {'within' if is_within else 'outside'} tolerance")
+
+
+def _resolve_run_directories(run_ids: list[str]) -> list[Path]:
+    """Accept experiment ids, run folders, and sweep folders (expanded from sweep.json)."""
+    directories: list[Path] = []
+    for run_id in run_ids:
+        path = Path(run_id)
+        if (path / "sweep.json").exists():
+            sweep = json.loads((path / "sweep.json").read_text("utf-8"))
+            directories += [Path(directory) for directory in sweep.values()]
+        elif path.is_dir():
+            directories.append(path)
+        else:
+            directories.append(DEFAULT_EXPERIMENTS_DIRECTORY / run_id)
+    return directories
 
 
 def _load_or_sample_questions(

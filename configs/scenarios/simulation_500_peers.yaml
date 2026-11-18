@@ -1,0 +1,20 @@
+# 500 simulated peers for 1 hour, replaying recorded answers (guthi simulate).
+mode: simulate
+seed: 42
+duration_s: 3600
+nodes:
+  - {count: 1, region_id: ktm, hardware: mac_16, coordinator: true, churn: false}
+  - {count: 99, region_id: ktm, hardware: cpu_laptop}
+  - {count: 60, region_id: ktm, hardware: mac_16}
+  - {count: 60, region_id: pkr, hardware: cpu_laptop}
+  - {count: 60, region_id: pkr, hardware: mac_16}
+  - {count: 60, region_id: del, hardware: mac_16}
+  - {count: 60, region_id: del, hardware: gpu_12}
+  - {count: 60, region_id: fra, hardware: gpu_12}
+  - {count: 40, region_id: fra, hardware: gpu_24}
+churn: {mean_online_s: 1200, mean_offline_s: 300}
+workload:
+  rate_per_s: 2.0
+  question_source: benchmark_test
+  region_mix: {ktm: 0.4, pkr: 0.25, del: 0.2, fra: 0.15}
+placement: {policy: gap_filling}

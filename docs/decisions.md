@@ -20,6 +20,10 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 | Benchmark traces: every model on 1,200 questions, matching check, combiner traces (about 1 to 2 days unattended) | 8 | Ollama + all models, `embed` extra, internet for Hugging Face | `uv run guthi evaluate traces` |
 | Set the default selection rule from the trace report in `configs/node.example.yaml` and how-it-works.md | 8 | the trace report | read `data/reports/traces.md` |
 | Experiments and charts (B1, E2, E3 x6, E4 x3, 3 seeds each, 30 min per run: about 16 hours) | 9 | the traces above + Ollama | `uv run guthi evaluate run configs/scenarios/experiments/<name>.yaml`, then `uv run guthi evaluate plot <ids...>` |
+| Skill profiles for all MVP experts from real traces | 12 | the traces above | `uv run guthi skills build` |
+| Simulator on real traces: 500 peers, 1 hour (25 s on synthetic traces) | 10 | the traces above | `uv run guthi simulate run configs/scenarios/simulation_500_peers.yaml --seeds 3` |
+| Sweep E3 to E6 with B2 to B4 at 50, 200, 500 peers (79 configurations x 3 seeds) | 11 | the traces above | `uv run guthi simulate sweep configs/scenarios/simulation_500_peers.yaml`, then `uv run guthi evaluate plot data/simulations/sweep --with-baselines` |
+| Validation report (simulator vs emulation) | 11 | an emulation experiment with real Ollama | see `configs/scenarios/simulation_emulation_small.yaml`, then `uv run guthi evaluate validate ...` |
 | CI green on macOS for PRs #1 and #2 | 1 | a free GitHub macOS runner (jobs were cancelled twice for lack of capacity; PR #3, which contains the same code, passed on macOS) | re-run the job |
 
 ---
@@ -125,6 +129,96 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
   runs at 20 s and delay x1, so each chart varies one factor.
 - **Where:** `configs/scenarios/experiments/`, `evaluation/experiment_runner.py`,
   `evaluation/result_plots.py`.
+
+### F1. Finding: two combiners do not scale to hundreds of peers — not changed
+- In a 500-peer simulation (synthetic traces, 2 questions per second) 19% of answers were
+  `fallback`: the combiner was too busy or too slow. The placement rule asks for 2 combiners
+  in the whole swarm and adds copies only of experts, so combiner capacity stays fixed
+  while demand grows with the swarm.
+- **Not changed** because it is the specified MVP rule and a result worth reporting.
+  `placement.combiners_required` can be raised per scenario; a rule that scales combiners
+  with demand (like expert copies) is a candidate improvement for the research layer.
+
+### D49. In the simulator, answers agree only by their marked final values — applied
+- **Why:** the real client compares free-text answers by embedding similarity, but the
+  traces hold no embeddings of answers. Pairs without a marked value count as disagreeing
+  (so the combiner runs), which may slightly overstate combining. Experts are prompted to
+  end with "Answer: <value>", so most answers have one.
+- **Where:** `simulation/simulation_engine.py`.
+
+### D50. The simulator uses the step 8 matching scores instead of question vectors — applied
+- **Why:** the scores are exactly what the expert matcher computes from the vectors; using
+  them avoids storing 384-number vectors per question and gives identical selections.
+- **Where:** `simulation/workload_generator.py`.
+
+### D51. Simulator simplifications — applied
+- All peers send heartbeats at the same moments (every 5 s and 10 s) instead of each on
+  its own phase; all clients share one cache of announcements refreshed every 2 s; each
+  client keeps its own delays and penalty box. The expiry rules are the real ones
+  (`InMemoryRegistry`, run inside SimPy without waiting: `simulation/coroutine_runner.py`).
+- Network: one-way delay = half the region round-trip time, no jitter or loss; a call to
+  an offline peer fails after one round trip; work in progress is lost when a peer leaves.
+- An assigned model takes `model_load_s` (10 s) to load (D52).
+- An unrecorded combiner result counts as correct when any expert was right and is marked
+  `assumed` (step 10 rule); its compute time is the combiner's typical answer length at
+  the host's speed.
+- **Where:** `simulation/*`.
+
+### D52. Model load time of 10 s in the simulator — applied
+- **Why:** loading a 1 to 5 GB model from disk into memory takes seconds; 10 s is a rough
+  value for an SSD. It matters only after joins and repairs. Scenario field `model_load_s`.
+
+### D53. Simulated speeds are absolute — applied
+- A peer's speed = the reference class speed / its class speed factor, and an answer takes
+  the trace's `compute_s` (recorded on the reference machine) x the speed factor. Unlike
+  emulation (D36) no class is capped at the machine's speed.
+
+### D54. Validation tolerance — applied
+- The simulator matches emulation when accuracy differs by at most 5 points, median
+  latency by at most 20%, 95th-percentile latency by at most 25%, and the latency
+  distributions by a Kolmogorov-Smirnov distance of at most 0.2. Only emulation seeds with
+  overruns under 5% are used.
+- **Why:** with about 360 questions per 30-minute run, the 95% interval of an accuracy is
+  about ±5 points, so a smaller tolerance could not be checked; latency is looser in the
+  tail because the shared Ollama makes emulated tails pessimistic (known limitation).
+- **Where:** `evaluation/validation_report.py`.
+
+### D55. `speed_reference: fastest_class` makes the simulator time like emulation — applied
+- **Why:** to compare the two on one scenario, both must give each class the same speed;
+  with this option the simulator divides speed factors by the fastest class's, as the
+  emulation launcher does (D36). Set `reference_tokens_per_s` to the speed the emulation
+  measured. Used by `configs/scenarios/simulation_emulation_small.yaml`.
+
+### D56. How the baselines are run — applied
+- B1: the best general variant alone, from traces (`evaluation/baselines.py`), and as an
+  emulation scenario (`b1_single_general`).
+- B2: `routing.min_expert_types: 1` and `max_expert_types: 1` (new setting; the "add general
+  if fewer than 2" rule needed a switch).
+- B3: random placement (`b3_n<size>_random` in the sweep, also E5's random arm).
+- B4: all peers with no network delay (`network.delay_multiplier: 0`) and no churn.
+- B5: reference values only, labelled as such: about 170 s latency (the thesis floor model)
+  and Llama 2 70B accuracy (GSM8K 56.8%, MMLU 68.9%; Touvron et al. 2023). No medical value.
+
+### D57. The step 11 sweep — applied
+- From `simulation_500_peers.yaml`, at 50, 200 and 500 peers (node groups scaled in
+  proportion, sizes exact, one coordinator): E4 churn 0/10/20/40%; at 20% churn B2, B3 and
+  E6 (`catalogue/experts_large_only.yaml`, without the 1.5B/1.7B variants that have a
+  larger sibling); E3 deadline 10/20/30 s x delay x1/x3 without churn; and B4 once at the
+  largest size. 79 configurations; `sweep.json` lists them for `guthi evaluate plot`.
+- Charts hold the other factors fixed; charts that would need more than 12 labels
+  (accuracy vs latency, latency boxes) are only drawn for smaller sets.
+
+### D58. Research-layer hooks — applied
+- One `create_placement_policy(name, ...)` used by real nodes and the simulator, so a
+  scenario's `placement.policy` is the only change needed (`coverage` is a stub that
+  raises `NotImplementedError`).
+- Skill profiles: calibration questions sorted by id; the default (smallest) variant's
+  traces; a missing trace counts as wrong. Overlap = the share of questions both types get
+  wrong ("fail together"); coverage = the share at least one gets right.
+- The coordinator reads `catalogue/skills/*.json` if present and posts them under
+  `skills/<type>` every 300 s (expiry 900 s); SwarmState carries them to the policy.
+- **Where:** `domain/placement/policy_factory.py`, `domain/models/skill_profile.py`,
+  `evaluation/skill_profile_builder.py`, `services/coordinator/coordinator_service.py`.
 
 ---
 

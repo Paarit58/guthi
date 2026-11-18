@@ -7,6 +7,7 @@ from typing import Protocol
 from guthi.domain.models.identifiers import ExpertTypeId, NodeId, RegionId
 from guthi.domain.models.node_profile import NodeProfile
 from guthi.domain.models.placement_plan import Assignment, PlacementPlan
+from guthi.domain.models.skill_profile import SkillProfile
 
 
 @dataclass(frozen=True)
@@ -14,7 +15,8 @@ class SwarmState:
     """What the coordinator knows when it places or repairs.
 
     Each host runs one expert model at a time; plan assignments of hosts that are not in
-    live_hosts are ignored. Skill profiles (research layer) are added in step 12.
+    live_hosts are ignored. Skill profiles and reliability are research-layer inputs;
+    GapFillingPolicy and RandomPolicy ignore them.
     """
 
     plan: PlacementPlan
@@ -22,6 +24,7 @@ class SwarmState:
     demand: dict[tuple[RegionId, ExpertTypeId], int]  # questions in the demand window
     region_delays_ms: dict[tuple[RegionId, RegionId], float]  # round-trip times
     reliability: dict[NodeId, float] | None = field(default=None)  # research layer
+    skill_profiles: dict[ExpertTypeId, SkillProfile] | None = field(default=None)  # research
 
     def list_live_assignments(self) -> list[Assignment]:
         """Return the plan's assignments that belong to live hosts."""

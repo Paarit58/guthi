@@ -98,6 +98,8 @@ class ExperimentRunner:
             "is_single_model": len(catalogue.list_experts()) == 1,
             "node_count": sum(group.count for group in scenario.nodes),
             "placement_policy": scenario.placement.policy,
+            "min_expert_types": scenario.routing.min_expert_types,
+            "catalogue_file": str(scenario.catalogue_file),
         }
 
     def _write_results(self, rows: list[dict[str, Any]], metrics: dict[str, Any]) -> None:

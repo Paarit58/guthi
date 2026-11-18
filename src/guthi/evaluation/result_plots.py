@@ -36,8 +36,26 @@ def load_experiments(experiment_directories: list[Path]) -> list[dict[str, Any]]
     return experiments
 
 
-def plot_experiments(experiments: list[dict[str, Any]], output_directory: Path) -> list[Path]:
-    """Draw every chart the given experiments support; return the files written."""
+DEFAULT_CATALOGUE = "catalogue/experts.yaml"
+MAX_LABELLED_CONFIGURATIONS = 12  # more than this cannot be labelled readably in one chart
+# The standard swarm: only the factor a chart varies may differ from these.
+STANDARD = {
+    "placement_policy": "gap_filling",
+    "min_expert_types": 2,
+    "catalogue_file": DEFAULT_CATALOGUE,
+}
+
+
+def plot_experiments(
+    experiments: list[dict[str, Any]],
+    output_directory: Path,
+    references: list[dict[str, Any]] | None = None,
+) -> list[Path]:
+    """Draw every chart the given experiments support; return the files written.
+
+    references are baselines that are not runs (B1 from traces, B5 reference values):
+    dicts with a label and an accuracy.
+    """
     import matplotlib
 
     matplotlib.use("Agg")  # files only, no window
@@ -54,7 +72,19 @@ def plot_experiments(experiments: list[dict[str, Any]], output_directory: Path) 
         path = chart(experiments, output_directory)
         if path is not None:
             written.append(path)
+    for extra in (
+        _plot_accuracy_vs_size(experiments, output_directory),
+        _plot_baselines(experiments, references or [], output_directory),
+    ):
+        if extra is not None:
+            written.append(extra)
     return written
+
+
+def _matches(experiment: dict[str, Any], conditions: dict[str, Any]) -> bool:
+    """Whether every condition holds; facts missing from older runs count as standard."""
+    facts = experiment["facts"]
+    return all(facts.get(key, STANDARD.get(key)) == value for key, value in conditions.items())
 
 
 def _mean(experiment: dict[str, Any], key: str) -> float | None:
@@ -100,8 +130,8 @@ def _plot_accuracy_vs_latency(experiments: list[dict[str, Any]], output: Path) -
         for e in experiments
         if _mean(e, "latency_median_s") is not None and _mean(e, "accuracy") is not None
     ]
-    if not points:
-        return None
+    if not points or len(points) > MAX_LABELLED_CONFIGURATIONS:
+        return None  # a sweep: the per-factor charts show it readably
     figure, axes = _new_axes(
         "Accuracy vs latency per configuration", "Median latency (s)", "Accuracy"
     )
@@ -145,7 +175,7 @@ def _plot_accuracy_vs_latency(experiments: list[dict[str, Any]], output: Path) -
 
 def _plot_latency_distribution(experiments: list[dict[str, Any]], output: Path) -> Path | None:
     with_data = [e for e in experiments if e["latencies_s"]]
-    if not with_data:
+    if not with_data or len(with_data) > MAX_LABELLED_CONFIGURATIONS:
         return None
     figure, axes = _new_axes("Latency distribution", "Latency (s)", "")
     boxes = axes.boxplot(
@@ -177,9 +207,12 @@ def _plot_series(
     swarm = [
         e
         for e in experiments
-        if not e["facts"].get("is_single_model")
-        and all(e["facts"].get(k) == v for k, v in (only_where or {}).items())
+        if not e["facts"].get("is_single_model") and _matches(e, STANDARD | (only_where or {}))
     ]
+    sizes = {e["facts"].get("node_count") for e in swarm}
+    if group_fact != "node_count" and len(sizes) > 1:  # one size per line chart: the largest
+        largest = max(s for s in sizes if s is not None)
+        swarm = [e for e in swarm if e["facts"].get("node_count") == largest]
     groups: dict[Any, list[tuple[float, float, float]]] = defaultdict(list)
     for e in swarm:
         accuracy = _mean(e, "accuracy")
@@ -194,7 +227,7 @@ def _plot_series(
     for index, (key, points) in enumerate(sorted(groups.items(), key=lambda item: str(item[0]))):
         points.sort()
         xs, ys, errors = zip(*points, strict=True)
-        label = f"delay ×{key:g}" if group_fact else None
+        label = _format_group(group_fact, key)
         axes.errorbar(
             xs,
             ys,
@@ -222,6 +255,16 @@ def _plot_series(
         axes.legend(frameon=False, labelcolor=TEXT_SECONDARY, fontsize=9)
     axes.set_ylim(0, 1)
     return _save(figure, path)
+
+
+def _format_group(group_fact: str | None, key: Any) -> str | None:
+    if group_fact == "delay_multiplier":
+        return f"delay ×{key:g}"
+    if group_fact == "node_count":
+        return f"{key} peers"
+    if group_fact == "placement_policy":
+        return str(key).replace("_", " ")
+    return None
 
 
 def _spread_labels(
@@ -252,7 +295,7 @@ def _plot_churn_vs_accuracy(experiments: list[dict[str, Any]], output: Path) -> 
     return _plot_series(
         experiments,
         "offline_share",
-        None,
+        "node_count",
         "Churn vs accuracy",
         "Nodes offline (%)",
         output / "churn_vs_accuracy.png",
@@ -296,3 +339,140 @@ def _plot_swarm_vs_single(experiments: list[dict[str, Any]], output: Path) -> Pa
     )
     axes.set_xlim(0, 1)
     return _save(figure, output / "swarm_vs_single.png")
+
+
+def _plot_accuracy_vs_size(experiments: list[dict[str, Any]], output: Path) -> Path | None:
+    """E5: accuracy against swarm size, one line per placement policy (20% churn)."""
+    chosen = [
+        e
+        for e in experiments
+        if _matches(
+            e,
+            {
+                "min_expert_types": 2,
+                "catalogue_file": DEFAULT_CATALOGUE,
+                "deadline_s": 20,
+                "delay_multiplier": 1,
+            },
+        )
+        and abs(float(e["facts"].get("offline_share", 0)) - 0.2) < 0.01
+    ]
+    groups: dict[Any, list[tuple[float, float, float]]] = defaultdict(list)
+    for e in chosen:
+        accuracy = _mean(e, "accuracy")
+        if accuracy is not None and e["facts"].get("node_count"):
+            groups[e["facts"]["placement_policy"]].append(
+                (float(e["facts"]["node_count"]), accuracy, _std(e, "accuracy"))
+            )
+    if not any(len(points) >= 2 for points in groups.values()):
+        return None
+    figure, axes = _new_axes("Placement at scale (20% churn)", "Peers", "Accuracy")
+    end_labels = []
+    for index, (policy, points) in enumerate(sorted(groups.items())):
+        points.sort()
+        xs, ys, errors = zip(*points, strict=True)
+        label = _format_group("placement_policy", policy)
+        axes.errorbar(
+            xs,
+            ys,
+            yerr=errors,
+            color=SERIES[index % len(SERIES)],
+            linewidth=2,
+            marker="o",
+            markersize=8,
+            capsize=3,
+            label=label,
+        )
+        end_labels.append((xs[-1], ys[-1], label or ""))
+    for x, y, label in _spread_labels(end_labels, min_gap=0.045):
+        axes.annotate(
+            label,
+            (x, y),
+            textcoords="offset points",
+            xytext=(10, 0),
+            fontsize=8,
+            color=TEXT_SECONDARY,
+            va="center",
+        )
+    if len(groups) >= 2:
+        axes.legend(frameon=False, labelcolor=TEXT_SECONDARY, fontsize=9)
+    axes.set_ylim(0, 1)
+    return _save(figure, output / "accuracy_vs_size.png")
+
+
+def _plot_baselines(
+    experiments: list[dict[str, Any]], references: list[dict[str, Any]], output: Path
+) -> Path | None:
+    """Guthi against each baseline: runs labelled b1 to b4 and the reference values."""
+    baselines = [
+        e for e in experiments if str(e["label"]).lower().startswith(("b1", "b2", "b3", "b4"))
+    ]
+    guthi = [
+        e
+        for e in experiments
+        if not str(e["label"]).lower().startswith(("b1", "b2", "b3", "b4"))
+        and _matches(e, STANDARD)
+        and _mean(e, "accuracy") is not None
+    ]
+    if not guthi or not (baselines or references):
+        return None
+    best_guthi = max(
+        guthi,
+        key=lambda e: (e["facts"].get("node_count") or 0, -(e["facts"].get("offline_share") or 0)),
+    )
+    bars: list[tuple[str, float, float, str]] = [
+        (
+            f"Guthi ({best_guthi['label']})",
+            _mean(best_guthi, "accuracy") or 0.0,
+            _std(best_guthi, "accuracy"),
+            "guthi",
+        )
+    ]
+    bars += [
+        (str(e["label"]), _mean(e, "accuracy") or 0.0, _std(e, "accuracy"), "baseline")
+        for e in baselines
+        if _mean(e, "accuracy") is not None
+    ]
+    bars += [
+        (str(r["label"]), float(r["accuracy"]), 0.0, "reference")
+        for r in references
+        if r.get("accuracy") is not None
+    ]
+    figure, axes = _new_axes("Guthi vs baselines", "Accuracy", "")
+    colours = {"guthi": SERIES[0], "baseline": SERIES[1], "reference": TEXT_SECONDARY}
+    names = {"guthi": "Guthi", "baseline": "baseline run", "reference": "reference value (not run)"}
+    for index, (_label, accuracy, spread, kind) in enumerate(reversed(bars)):
+        axes.barh(
+            index,
+            accuracy,
+            height=0.6,
+            xerr=spread or None,
+            color=colours[kind],
+            hatch="//" if kind == "reference" else None,
+            edgecolor=SURFACE,
+            label=names[kind],
+            error_kw={"ecolor": TEXT_SECONDARY, "elinewidth": 1.5, "capsize": 3},
+        )
+        axes.annotate(
+            f"{accuracy:.0%}",
+            (accuracy + spread, index),
+            textcoords="offset points",
+            xytext=(8, 0),
+            fontsize=8,
+            color=TEXT_PRIMARY,
+            va="center",
+        )
+    axes.set_yticks(range(len(bars)), [label for label, _, _, _ in reversed(bars)])
+    handles, labels = axes.get_legend_handles_labels()
+    unique = dict(zip(labels, handles, strict=True))
+    axes.legend(
+        unique.values(),
+        unique.keys(),
+        frameon=False,
+        labelcolor=TEXT_SECONDARY,
+        fontsize=8,
+        loc="lower right",
+    )
+    axes.set_xlim(0, 1.1)
+    figure.set_size_inches(8.0, max(3.0, 0.55 * len(bars) + 1.2))
+    return _save(figure, output / "guthi_vs_baselines.png")

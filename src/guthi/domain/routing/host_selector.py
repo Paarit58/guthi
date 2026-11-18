@@ -28,8 +28,10 @@ class HostSelector:
         self,
         latency_estimator: LatencyEstimator,
         general_expert_type_id: ExpertTypeId = GENERAL_EXPERT_TYPE_ID,
+        min_expert_types: int = MIN_EXPERT_TYPES,
     ) -> None:
         self._latency_estimator = latency_estimator
+        self._min_expert_types = min_expert_types
         self._general_expert_type_id = general_expert_type_id
 
     def select_hosts(
@@ -65,7 +67,7 @@ class HostSelector:
             scores, key=lambda expert_type_id: -scores[expert_type_id]
         )
         for expert_type_id in replacements:
-            if len(choices) >= MIN_EXPERT_TYPES:
+            if len(choices) >= self._min_expert_types:
                 break
             if any(choice.expert_type_id == expert_type_id for choice in choices):
                 continue

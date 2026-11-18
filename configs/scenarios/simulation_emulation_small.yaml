@@ -1,0 +1,23 @@
+# Step 11 validation: the emulation_small scenario in the simulator, with benchmark questions.
+# Speeds follow emulation (the fastest class runs at the reference speed). Before comparing,
+# set reference_tokens_per_s in configs/hardware_classes.yaml to the speed the emulation run
+# measured (reference_tokens_per_s in its summary.json).
+#   guthi evaluate run configs/scenarios/experiments/e2_swarm_no_churn.yaml   (or a churn run)
+#   guthi simulate run configs/scenarios/simulation_emulation_small.yaml --seeds 3
+#   guthi evaluate validate <experiment id> data/simulations/<run folder>
+mode: simulate
+seed: 42
+duration_s: 1800
+nodes:
+  - {count: 1, region_id: ktm, hardware: mac_16, coordinator: true, churn: false}
+  - {count: 2, region_id: ktm, hardware: cpu_laptop}
+  - {count: 2, region_id: pkr, hardware: mac_16}
+  - {count: 2, region_id: del, hardware: gpu_12}
+  - {count: 1, region_id: fra, hardware: gpu_24}
+churn: {mean_online_s: 1200, mean_offline_s: 300, is_enabled: false}
+workload:
+  rate_per_s: 0.2
+  question_source: benchmark_test
+  region_mix: {ktm: 0.5, pkr: 0.3, del: 0.2}
+placement: {policy: gap_filling}
+speed_reference: fastest_class

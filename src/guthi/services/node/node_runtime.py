@@ -43,10 +43,9 @@ from guthi.domain.models.identifiers import ExpertTypeId, NodeId, RegionId
 from guthi.domain.models.node_profile import NodeProfile, Role
 from guthi.domain.models.placement_plan import Assignment
 from guthi.domain.placement.fit_checker import FitChecker
-from guthi.domain.placement.gap_filling_policy import GapFillingPolicy
 from guthi.domain.placement.missing_type_finder import MissingTypeFinder
 from guthi.domain.placement.placement_policy import PlacementPolicy
-from guthi.domain.placement.random_policy import RandomPolicy
+from guthi.domain.placement.policy_factory import create_placement_policy
 from guthi.domain.placement.repair_planner import RepairPlanner
 from guthi.domain.registry_keys import (
     CLIENT_CACHE_REFRESH_S,
@@ -57,6 +56,7 @@ from guthi.domain.registry_keys import (
     PLAN_CHECK_S,
     PLAN_KEY,
     PLAN_REFRESH_S,
+    SKILLS_REFRESH_S,
     STATS_REFRESH_S,
 )
 from guthi.domain.routing.expert_matcher import ExpertMatcher
@@ -64,6 +64,7 @@ from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.domain.routing.host_selector import HostSelector
 from guthi.domain.routing.latency_estimator import LatencyEstimator
 from guthi.emulation.hardware_emulator import HardwareEmulator
+from guthi.evaluation.skill_profile_builder import read_skill_profiles
 from guthi.observability import event_names
 from guthi.ports.clock import Clock
 from guthi.ports.embedder import Embedder
@@ -274,6 +275,8 @@ class NodeRuntime:
             self._start_loop(COORDINATOR_REFRESH_S, coordinator.publish_coordinator_entry)
             self._start_loop(NODE_PROFILE_REFRESH_S, self._discard_result(monitor.check_membership))
             self._start_loop(PLAN_REFRESH_S, coordinator.publish_plan)
+            await coordinator.publish_skill_profiles()
+            self._start_loop(SKILLS_REFRESH_S, coordinator.publish_skill_profiles)
         if self.host_service is not None:
             await self._join_swarm(self.host_service)
             watcher = PlanWatcher(adapters.registry, self.host_service)
@@ -332,6 +335,7 @@ class NodeRuntime:
                 registry=adapters.registry,
                 transport=adapters.transport,
                 region_delays_ms=_load_region_delays(settings),
+                skill_profiles=read_skill_profiles(self._catalogue_file.parent / "skills"),
             )
         if Role.HOST in profile.roles:
             self.host_service = HostService(
@@ -357,8 +361,11 @@ class NodeRuntime:
                 selection_ratio=routing.selection_ratio,
                 selection_gap=routing.selection_gap,
                 max_expert_types=routing.max_expert_types,
+                min_expert_types=routing.min_expert_types,
             ),
-            host_selector=HostSelector(LatencyEstimator()),
+            host_selector=HostSelector(
+                LatencyEstimator(), min_expert_types=routing.min_expert_types
+            ),
             agreement_checker=AgreementChecker(AnswerExtractor(), routing.agreement_similarity),
             decider=CombineDecider(),
             registry_cache=self._registry_cache,
@@ -374,11 +381,13 @@ class NodeRuntime:
         self, catalogue: ExpertCatalogue, fit_checker: FitChecker
     ) -> PlacementPolicy:
         placement = self._settings.placement
-        if placement.policy == "gap_filling":
-            return GapFillingPolicy(catalogue, fit_checker, placement.combiners_required)
-        if placement.policy == "random":
-            return RandomPolicy(catalogue, fit_checker, np.random.default_rng(RANDOM_POLICY_SEED))
-        raise ValueError("placement.policy coverage is the research layer (after step 12)")
+        return create_placement_policy(
+            placement.policy,
+            catalogue,
+            fit_checker,
+            np.random.default_rng(RANDOM_POLICY_SEED),
+            placement.combiners_required,
+        )
 
     async def _join_swarm(self, host: HostService) -> None:
         """POST /v1/join to the coordinator and load the assigned expert."""

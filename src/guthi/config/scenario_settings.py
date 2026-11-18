@@ -70,7 +70,7 @@ class NetworkSettings(BaseModel):
 
     jitter_ratio: float = Field(default=0.1, ge=0)  # standard deviation / delay
     loss_rate: float = Field(default=0.0, ge=0, lt=1)
-    delay_multiplier: float = Field(default=1.0, gt=0)  # x3: every round-trip time tripled
+    delay_multiplier: float = Field(default=1.0, ge=0)  # x3: tripled; 0: no network (B4)
 
 
 class HardwareClass(BaseModel):
@@ -113,6 +113,11 @@ class ScenarioSettings(BaseModel):
     regions_file: Path = Path("configs/regions.yaml")
     hardware_classes_file: Path = Path("configs/hardware_classes.yaml")
     catalogue_file: Path = Path("catalogue/experts.yaml")
+    traces_directory: Path = Path("data/traces")  # simulation replays these answers
+    model_load_s: float = Field(default=10.0, ge=0)  # simulation: time to load an assigned model
+    # Simulation speeds: absolute (traces' speed x class factor) or like emulation, where the
+    # scenario's fastest class runs at the reference speed (validation, decisions D55).
+    speed_reference: Literal["absolute", "fastest_class"] = "absolute"
 
     @model_validator(mode="after")
     def _check_exactly_one_coordinator(self) -> Self:

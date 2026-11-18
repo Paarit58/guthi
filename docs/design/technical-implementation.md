@@ -710,6 +710,7 @@ env.run(until=scenario.duration_s)
 - **Compute time** = trace `compute_s × speed_factor`, plus queueing.
 - **Combiner outcome:** replay the recorded combiner result for that question and that set of answered types. If none exists, count the combined answer as correct when any expert answer was correct, and mark that question's `combiner_outcome_source` as `assumed` (otherwise `recorded`). Results always report the share of assumed outcomes, and accuracy both with and without them.
 - **Scale target:** 500 to 1,000 peers, 1 to 2 simulated hours, finishing in minutes on a laptop.
+- **Measured:** 500 peers for 1 simulated hour run in about 25 s on an Apple Silicon laptop. Simplifications (shared heartbeat moments, one shared client cache, no jitter, 10 s model load) and the speed option for validation are listed in `docs/decisions.md` D49 to D55; `guthi simulate sweep` runs E3 to E6 with B2 to B4 at 50, 200 and 500 peers (D56, D57).
 - **Validation (step 11):** run the small emulation scenario in the simulator too and compare accuracy and latency distributions within a tolerance stated in the report. Only emulation runs with overruns under 5% are used.
 
 ## Configuration and CLI
