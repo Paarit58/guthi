@@ -23,11 +23,11 @@ jobs:
       # hivemind has no Windows wheels, so Windows installs without the dht extra.
       - name: Install dependencies (Linux, macOS)
         if: runner.os != 'Windows'
-        run: uv sync --locked --extra dev --extra dht
+        run: uv sync --locked --extra dev --extra dht --extra sim
 
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
-        run: uv sync --locked --extra dev
+        run: uv sync --locked --extra dev --extra sim
 
       - name: Lint
         run: uv run ruff check .

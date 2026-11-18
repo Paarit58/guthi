@@ -1,0 +1,14 @@
+# Benchmark sampling and trace collection (guthi evaluate traces / report).
+seed: 2026
+calibration_per_set: 100
+test_per_set: 300
+catalogue_file: catalogue/experts.yaml
+traces_directory: data/traces
+reports_directory: data/reports
+ollama_url: http://127.0.0.1:11434
+embedder_kind: sentence_transformer
+safety_cap_tokens: 1024
+combiner_splits: [test, calibration]   # test first if short of time
+selection_rule: ratio                  # the rule used to form combiner sets
+selection_ratio: 0.8
+selection_gap: 0.05

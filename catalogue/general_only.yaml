@@ -1,0 +1,10 @@
+# Baseline B1: one small general model, nothing else (experiment scenarios only).
+experts:
+  - id: general
+    description: "general knowledge, everyday questions, explanations, writing and reasoning"
+    role: expert
+    variants:                    # qwen3 runs with thinking mode off
+      - {ollama: "qwen3:1.7b", memory_gb: 1.4}
+      - {ollama: "qwen3:4b", memory_gb: 2.5}
+    examples_file: examples/general.txt
+    avg_answer_tokens: 250

@@ -1,0 +1,35 @@
+# E4: about 10% of churning nodes offline (mean online 1200 s).
+# Run with: guthi evaluate run configs/scenarios/experiments/e4_churn_10.yaml
+churn:
+  mean_offline_s: 133
+  mean_online_s: 1200
+duration_s: 1800
+mode: emulate
+nodes:
+- churn: false
+  coordinator: true
+  count: 1
+  hardware: mac_16
+  region_id: ktm
+- count: 2
+  hardware: cpu_laptop
+  region_id: ktm
+- count: 2
+  hardware: mac_16
+  region_id: pkr
+- count: 2
+  hardware: gpu_12
+  region_id: del
+- count: 1
+  hardware: gpu_24
+  region_id: fra
+placement:
+  policy: gap_filling
+seed: 42
+workload:
+  question_source: benchmark_test
+  rate_per_s: 0.2
+  region_mix:
+    del: 0.2
+    ktm: 0.5
+    pkr: 0.3

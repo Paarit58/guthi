@@ -17,6 +17,9 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 | Ollama adapter against a real Ollama | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
 | `guthi node` + `guthi ask` with real models | 5 | Ollama + all models, `embed` extra | see README |
 | 30-minute emulation with churn, at least one departure and repair, overruns under 5% | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
+| Benchmark traces: every model on 1,200 questions, matching check, combiner traces (about 1 to 2 days unattended) | 8 | Ollama + all models, `embed` extra, internet for Hugging Face | `uv run guthi evaluate traces` |
+| Set the default selection rule from the trace report in `configs/node.example.yaml` and how-it-works.md | 8 | the trace report | read `data/reports/traces.md` |
+| Experiments and charts (B1, E2, E3 x6, E4 x3, 3 seeds each, 30 min per run: about 16 hours) | 9 | the traces above + Ollama | `uv run guthi evaluate run configs/scenarios/experiments/<name>.yaml`, then `uv run guthi evaluate plot <ids...>` |
 | CI green on macOS for PRs #1 and #2 | 1 | a free GitHub macOS runner (jobs were cancelled twice for lack of capacity; PR #3, which contains the same code, passed on macOS) | re-run the job |
 
 ---
@@ -73,6 +76,55 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
   timeouts. With the fix: 41 of 41 reachable questions answered, 0 timeouts, median
   latency 3.4 s, 0 overruns (D10, D11 and D31 applied).
 - **Where:** `services/node/node_runtime.py` (`REPLAY_DEFAULT_RESULT`).
+
+### D43. MedMCQA questions come from its validation split only — applied
+- **Why:** MedMCQA publishes no answers for its test split (every `cop` is -1), so test
+  questions cannot be scored. Its validation split is divided in two halves by question
+  id: one half joins the medical calibration pool, the other the test pool, so they never
+  overlap. MMLU medical subjects add their own validation/dev (calibration) and test.
+- **Where:** `evaluation/benchmark_loader.py`.
+
+### D44. Traces are written as JSON lines during collection, Parquet at the end — applied
+- **Why:** collection runs for one to two days; appending one line per answer means a
+  crash or Ctrl+C loses at most one answer and the next run resumes where it stopped.
+  Parquet (what the task asks for) is written from the JSON lines when a run finishes.
+- **Where:** `evaluation/trace_store.py`.
+
+### D45. Combiner traces use each type's smallest variant — applied
+- **Why:** the task says "the default expert variants" without defining them; the smallest
+  variant is the one every host that can run the type can run, and it keeps the number of
+  combiner runs bounded (one set of answers per question).
+- **Where:** `evaluation/trace_collector.py` (`_load_default_answers`), also E1 in the report.
+
+### D46. Expert traces cover expert variants only; MMLU general excludes math subjects — applied
+- Combiner-only models (`qwen2.5:7b`) are traced as combiners, not as experts (`qwen3:4b`
+  is traced as a general variant anyway). The MMLU general set leaves out the medical
+  subjects (they form the medical set) and the five mathematics subjects (math is the
+  GSM8K expert's job), so each set targets one expert type.
+- **Where:** `evaluation/trace_collector.py`, `evaluation/benchmark_loader.py`.
+
+### D47. How the trace report recommends the selection rule — applied
+- **Rule:** among ratio 0.7 to 0.95 and gap 0.01 to 0.1, recommend the one that most often
+  keeps each calibration question's target type while keeping at most 2 types on average;
+  ties go to fewer types, then to the ratio rule.
+- **Why:** the design wants close matches kept and weak ones dropped, and warns that a pure
+  ratio may keep 3 types almost every time; 2 types on average matches "at least two
+  views" without paying for a third expert on most questions.
+- **Where:** `evaluation/trace_report.py` (`recommend_selection_rule`).
+
+### D48. Experiment scenarios — applied
+- Every experiment is the 8-node `emulation_small` swarm, 30 minutes, benchmark test
+  questions at 0.2 per second, 3 seeds. E3 scales the combiner reserve with the deadline
+  (30%: 3 s, 6 s, 9 s) so a 10 s deadline still leaves the experts 7 s; at 20 s this is
+  the default 6 s. E4 sets mean offline time for 10% and 20% offline (133 s and 300 s
+  against 1,200 s online); 0% turns churn off (`churn.is_enabled: false`). B1 is one node
+  with a general-only catalogue (`catalogue/general_only.yaml`).
+- `guthi evaluate questions` samples and saves the benchmark questions without any model,
+  so experiments can be set up before traces exist.
+- **Charts:** deadline vs accuracy uses only runs without churn; churn vs accuracy only
+  runs at 20 s and delay x1, so each chart varies one factor.
+- **Where:** `configs/scenarios/experiments/`, `evaluation/experiment_runner.py`,
+  `evaluation/result_plots.py`.
 
 ---
 

@@ -76,6 +76,14 @@ class VirtualNode:
         return self.directory / "node.log"
 
 
+@dataclass(frozen=True)
+class WorkloadQuestion:
+    """A question the workload sends, with an id so results can be scored later."""
+
+    question_id: str
+    text: str
+
+
 @dataclass
 class _RunRecords:
     results: list[dict[str, Any]] = field(default_factory=list)
@@ -85,9 +93,16 @@ class _RunRecords:
 class SwarmLauncher:
     """Runs one emulation scenario from start to summary."""
 
-    def __init__(self, scenario_file: Path, runs_directory: Path = Path("data/runs")) -> None:
+    def __init__(
+        self,
+        scenario_file: Path,
+        runs_directory: Path = Path("data/runs"),
+        workload_questions: list[WorkloadQuestion] | None = None,
+    ) -> None:
         self._scenario_file = scenario_file
         self._scenario: ScenarioSettings = load_scenario_settings(scenario_file)
+        # Benchmark questions (experiments) instead of catalogue examples; each sent once.
+        self._workload_questions = workload_questions
         run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + scenario_file.stem
         self.run_directory = runs_directory / run_id
         self._clock = SystemClock()
@@ -186,7 +201,7 @@ class SwarmLauncher:
                 "data_directory": str(node.directory.resolve()),
                 "share": True,
                 "coordinator": node.is_coordinator,
-                "regions_file": str(scenario.regions_file.resolve()),
+                "regions_file": str(self._write_regions_file().resolve()),
                 "dht": {"listen_addresses": [f"/ip4/{LISTEN_HOST}/tcp/0"]},
                 "registry": {"kind": scenario.registry_kind}
                 | ({} if node.is_coordinator else {"relay_address": coordinator.address}),
@@ -201,6 +216,7 @@ class SwarmLauncher:
                     ).reference_model_memory_gb,
                 },
                 "placement": scenario.placement.model_dump(mode="json"),
+                "routing": scenario.routing.model_dump(mode="json"),
                 "emulation": {
                     "speed_factor": speed_factor,
                     "address_regions": address_regions,
@@ -214,6 +230,21 @@ class SwarmLauncher:
                 settings["registry"].pop("relay_address", None)
             node.directory.mkdir(parents=True, exist_ok=True)
             node.config_file.write_text(yaml.safe_dump(settings, sort_keys=False), "utf-8")
+
+    def _write_regions_file(self) -> Path:
+        """The scenario's region delays, multiplied by network.delay_multiplier."""
+        scenario = self._scenario
+        multiplier = scenario.network.delay_multiplier
+        if multiplier == 1.0:
+            return scenario.regions_file
+        table = yaml.safe_load(scenario.regions_file.read_text("utf-8"))
+        table["round_trip_ms"] = {
+            source: {target: delay_ms * multiplier for target, delay_ms in row.items()}
+            for source, row in table["round_trip_ms"].items()
+        }
+        scaled_file = self.run_directory / "regions.yaml"
+        scaled_file.write_text(yaml.safe_dump(table, sort_keys=False), "utf-8")
+        return scaled_file
 
     # ---------------------------------------------------------------- processes
 
@@ -327,6 +358,8 @@ class SwarmLauncher:
             scenario.churn.mean_offline_s,
         )
         churning = [node.name for node in self._nodes if node.is_churning]
+        if not scenario.churn.is_enabled:
+            churning = []
         events = controller.plan_events(churning, scenario.duration_s)
         by_name = {node.name: node for node in self._nodes}
         started_s = self._clock.now_s()
@@ -351,11 +384,16 @@ class SwarmLauncher:
         scenario = self._scenario
         generator = np.random.default_rng(scenario.seed + 1)
         catalogue = load_expert_catalogue(scenario.catalogue_file)
-        questions = [
-            question
-            for expert_type in catalogue.list_experts()
-            for question in load_example_questions(scenario.catalogue_file, expert_type)
-        ]
+        if self._workload_questions is not None:
+            order = generator.permutation(len(self._workload_questions))
+            queue = [self._workload_questions[int(i)] for i in order]
+        else:
+            examples = [
+                text
+                for expert_type in catalogue.list_experts()
+                for text in load_example_questions(scenario.catalogue_file, expert_type)
+            ]
+            queue = []
         regions = list(scenario.workload.region_mix)
         shares = np.array([scenario.workload.region_mix[r] for r in regions], dtype=float)
         pending: set[asyncio.Task[None]] = set()
@@ -366,7 +404,13 @@ class SwarmLauncher:
                 break
             await asyncio.sleep(wait_s)
             region_id = regions[int(generator.choice(len(regions), p=shares / shares.sum()))]
-            question = questions[int(generator.integers(len(questions)))]
+            if self._workload_questions is not None:
+                if not queue:
+                    break  # every benchmark question has been sent
+                question = queue.pop(0)
+            else:
+                text = examples[int(generator.integers(len(examples)))]
+                question = WorkloadQuestion(question_id="", text=text)
             task = asyncio.create_task(
                 self._ask(client, region_id, question, self._clock.now_s() - started_s)
             )
@@ -376,23 +420,28 @@ class SwarmLauncher:
             await asyncio.wait(pending)
 
     async def _ask(
-        self, client: httpx.AsyncClient, region_id: str, question: str, sent_at_s: float
+        self,
+        client: httpx.AsyncClient,
+        region_id: str,
+        question: WorkloadQuestion,
+        sent_at_s: float,
     ) -> None:
         candidates = [n for n in self._nodes if n.region_id == region_id and n.is_online]
         record: dict[str, Any] = {
             "sent_at_s": round(sent_at_s, 3),
             "region_id": region_id,
-            "question": question,
+            "question": question.text,
+            "benchmark_question_id": question.question_id,
         }
         if not candidates:
             self._records.results.append(record | {"status": "skipped"})
             return
         node = candidates[int(self._node_choice_generator.integers(len(candidates)))]
         record["node"] = node.name
-        timeout_s = 20.0 + ASK_MARGIN_S
+        timeout_s = self._scenario.routing.deadline_s + ASK_MARGIN_S
         try:
             response = await client.post(
-                node.address + "/v1/ask", json={"text": question}, timeout=timeout_s
+                node.address + "/v1/ask", json={"text": question.text}, timeout=timeout_s
             )
             response.raise_for_status()
             self._records.results.append(record | {"status": "answered"} | response.json())

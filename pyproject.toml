@@ -96,7 +96,7 @@ strict_equality = true
 extra_checks = true
 
 [[tool.mypy.overrides]]
-module = ["hivemind.*", "simpy.*", "sentence_transformers.*", "datasets.*"]
+module = ["hivemind.*", "simpy.*", "sentence_transformers.*", "datasets.*", "pandas.*", "pyarrow.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]
