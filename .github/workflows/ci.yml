@@ -43,3 +43,12 @@ jobs:
 
       - name: Tests
         run: uv run pytest --cov=guthi --cov-report=term
+
+      # Real Hivemind DHT peers as separate processes (no hivemind wheels on Windows).
+      - name: DHT tests (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: uv run pytest -m dht -s
+
+      # A 2-minute emulation: real node processes, recorded answers, relay registry.
+      - name: Short emulation
+        run: uv run pytest -m emulation -s

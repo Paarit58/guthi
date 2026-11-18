@@ -11,6 +11,9 @@ share: true                   # the owner allows hosting
 coordinator: false            # true on the bootstrap node
 roles: auto                   # or a list, e.g. [client]
 bootstrap_addresses: []       # e.g. ["/ip4/192.168.1.10/tcp/31337/p2p/QmBootstrapPeerId"]
+regions_file: null            # round-trip times between regions, e.g. configs/regions.yaml
+dht:
+  listen_addresses: ["/ip4/0.0.0.0/tcp/0"]   # this node's DHT peer; addresses go to data/dht_addresses.txt
 hardware:                     # leave null to measure; set to override (tests, emulation)
   accelerator: auto           # auto | metal | cuda | rocm | cpu
   gpu_memory_gb: null         # needed for cuda / rocm
@@ -26,7 +29,8 @@ model_server:
   max_loaded_models: 2
   replay_file: null            # recorded answers for kind: replay
 registry:
-  kind: hivemind              # hivemind | in_memory
+  kind: hivemind              # hivemind | in_memory (one process) | relay (no Hivemind, e.g. Windows)
+  relay_address: null         # the coordinator's address, for kind relay
 routing:
   deadline_s: 20
   combiner_reserve_s: 6
@@ -45,3 +49,4 @@ placement:
 logging:
   directory: data/logs
   level: INFO
+emulation: null               # set by guthi emulate for virtual nodes

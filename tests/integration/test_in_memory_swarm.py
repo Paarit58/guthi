@@ -89,6 +89,26 @@ async def test_agreeing_experts_skip_the_combiner(swarm: InProcessSwarm) -> None
     assert answer.text == "2 + 2 = 4\nAnswer: 4"  # the best-matching expert: math
 
 
+async def test_retries_the_next_host_when_the_chosen_one_has_left(
+    swarm: InProcessSwarm,
+) -> None:
+    await start_hosts(swarm)
+    # Only math (1.0 GB) fits 1.05 GB, so this host becomes a second, slower math copy.
+    await swarm.start_node("math-backup", hardware={"tokens_per_s": 150.0, "model_memory_gb": 1.05})
+    client = await swarm.start_node("client", share=False)
+    assert client.question_service is not None
+    math_host = swarm.runtimes[3]
+    swarm.transport.unreachable_addresses.add(math_host.address)  # left; still announced
+    swarm.recordings[("qwen2-math:1.5b", TWO_PLUS_TWO)] = RECORDINGS[
+        ("qwen2-math:1.5b", TWO_PLUS_TWO)
+    ]
+
+    answer = await client.question_service.ask(TWO_PLUS_TWO)
+
+    assert answer.method is AnswerMethod.AGREED
+    assert sorted(answer.experts_answered) == ["general", "math"]
+
+
 async def test_host_drops_a_request_it_cannot_finish_in_time(swarm: InProcessSwarm) -> None:
     await start_hosts(swarm)
     math_host = swarm.runtimes[3]
@@ -159,14 +179,22 @@ async def test_departure_of_only_copy_is_repaired(swarm: InProcessSwarm) -> None
 
 def _record_combiner_answer(swarm: InProcessSwarm, question: str) -> None:
     """Record the combiner's answer for whatever prompt it receives about this question."""
-    from guthi.domain.combining.combiner_prompt import build_combiner_prompt
-    from guthi.domain.models.identifiers import ExpertTypeId
 
     math_text = RECORDINGS[("qwen2-math:1.5b", question)].text
     general_text = RECORDINGS[("qwen3:4b", question)].text
+    for combiner_model in ("qwen3:4b", "qwen2.5:7b"):  # whichever variant the host runs
+        _record_combiner_answer_for(swarm, question, math_text, general_text, combiner_model)
+
+
+def _record_combiner_answer_for(
+    swarm: InProcessSwarm, question: str, math_text: str, general_text: str, model: str
+) -> None:
+    from guthi.domain.combining.combiner_prompt import build_combiner_prompt
+    from guthi.domain.models.identifiers import ExpertTypeId
+
     for answers in (
         [(ExpertTypeId("math"), math_text), (ExpertTypeId("general"), general_text)],
         [(ExpertTypeId("general"), general_text), (ExpertTypeId("math"), math_text)],
     ):
         prompt = build_combiner_prompt(question, answers)
-        swarm.recordings[("qwen3:4b", prompt.user_prompt)] = result(COMBINED_TEXT)
+        swarm.recordings[(model, prompt.user_prompt)] = result(COMBINED_TEXT)

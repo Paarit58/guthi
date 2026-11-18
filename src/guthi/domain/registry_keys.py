@@ -23,6 +23,7 @@ STATS_TTL_S = 90.0
 COORDINATOR_REFRESH_S = 10.0
 COORDINATOR_TTL_S = 30.0
 CLIENT_CACHE_REFRESH_S = 2.0
+PLAN_CHECK_S = 15.0  # hosts read the plan: safety net for a failed /v1/assign
 
 
 def build_experts_key(expert_type_id: ExpertTypeId) -> str:

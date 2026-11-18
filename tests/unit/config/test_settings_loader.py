@@ -146,3 +146,18 @@ placement: {policy: gap_filling}
 
     with pytest.raises(ValidationError, match="coordinator"):
         load_scenario_settings(path)
+
+
+def test_loads_shipped_scenarios_regions_and_hardware_classes(repository_root: Path) -> None:
+    from guthi.config.settings_loader import load_hardware_classes, load_region_delays
+
+    for name in ["emulation_small", "emulation_ci"]:
+        scenario = load_scenario_settings(
+            repository_root / "configs" / "scenarios" / f"{name}.yaml"
+        )
+        assert scenario.mode == "emulate"
+    delays = load_region_delays(repository_root / "configs" / "regions.yaml")
+    assert delays[("ktm", "fra")] == 180  # type: ignore[index]
+    assert len(delays) == 16
+    classes = load_hardware_classes(repository_root / "configs" / "hardware_classes.yaml")
+    assert classes.classes["cpu_laptop"].speed_factor == 4.0

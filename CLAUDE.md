@@ -10,6 +10,8 @@ all real work is direct HTTP. Models run in Ollama. Python 3.11+, managed with u
 - Logic, flows, prompts, parameters: docs/design/how-it-works.md (source of truth)
 - Libraries, repository structure, code conventions: docs/design/technical-implementation.md
   (if it disagrees with how-it-works.md, how-it-works.md wins)
+- Decisions not fixed by the tasks or design docs, with reasons: docs/decisions.md
+  (add every new one there; Paarit reviews them at the end)
 - The current task group: one or more docs/tasks/step-XX-*.md files built together
   (groups: 1+2, 3+4, 5, 6+7, 8+9, 10+11+12)
 
@@ -48,3 +50,5 @@ all real work is direct HTTP. Models run in Ollama. Python 3.11+, managed with u
 - Never call a real Ollama in unit or integration tests; use ReplayModelServer.
   Tests that need Ollama are marked @pytest.mark.ollama.
 - If a design decision must change, say so and update docs/design in the same change.
+- Do not stop for open questions: decide by judgement, apply it, and log it in
+  docs/decisions.md with the exact reason.

@@ -1,0 +1,11 @@
+# Virtual machine classes for emulation. speed_factor: answer time relative to mac_16.
+# Placeholders; calibrate on real machines when possible.
+# reference_tokens_per_s is mac_16's speed on the smallest expert; guthi emulate measures
+# it on this machine when it runs Ollama and uses this value only with recorded answers.
+reference_tokens_per_s: 100      # Apple Silicon on a 1.5B 4-bit model (decisions D11)
+reference_model_memory_gb: 1.0
+classes:
+  cpu_laptop: {accelerator: cpu, model_memory_gb: 3, speed_factor: 4.0}   # old laptop, CPU only
+  mac_16: {accelerator: metal, model_memory_gb: 8, speed_factor: 1.0}     # Apple Silicon, 16 GB
+  gpu_12: {accelerator: cuda, model_memory_gb: 10, speed_factor: 0.6}     # desktop, 12 GB GPU
+  gpu_24: {accelerator: cuda, model_memory_gb: 20, speed_factor: 0.4}     # desktop, 24 GB GPU

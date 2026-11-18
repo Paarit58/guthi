@@ -86,6 +86,25 @@ class HostSelector:
             raise NoHostAvailableError("no expert can answer within the time budget")
         return choices
 
+    def select_host_for_type(
+        self,
+        expert_type_id: ExpertTypeId,
+        announcements: Sequence[ExpertAnnouncement],
+        network_delays_s: Mapping[NodeId, float],
+        avg_answer_tokens: Mapping[ExpertTypeId, int],
+        time_budget_s: float,
+        excluded_node_ids: Collection[NodeId],
+    ) -> HostChoice | None:
+        """Return the fastest host of one type within the budget, or None (used for retries)."""
+        return self._find_fastest_host(
+            expert_type_id,
+            announcements,
+            network_delays_s,
+            avg_answer_tokens,
+            time_budget_s,
+            excluded_node_ids,
+        )
+
     def select_combiner_host(
         self,
         announcements: Sequence[ExpertAnnouncement],

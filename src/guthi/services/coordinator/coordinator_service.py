@@ -25,6 +25,8 @@ from guthi.ports.transport import Transport
 from guthi.services.coordinator.demand_tracker import DemandTracker
 
 ASSIGN_TIMEOUT_S = 10.0  # the host replies at once and loads in the background
+DEPARTURE_ANNOUNCED = "leave"  # the host called POST /v1/leave
+DEPARTURE_SILENT = "silent"  # its node profile expired
 
 logger = structlog.get_logger()
 
@@ -85,8 +87,11 @@ class CoordinatorService:
             )
             return assignment
 
-    async def handle_leave(self, node_id: NodeId) -> None:
-        """Remove a departed host; repair if it held its region's only copy of a type."""
+    async def handle_leave(self, node_id: NodeId, reason: str = DEPARTURE_ANNOUNCED) -> None:
+        """Remove a departed host; repair if it held its region's only copy of a type.
+
+        reason is DEPARTURE_ANNOUNCED (POST /v1/leave) or DEPARTURE_SILENT (heartbeats stopped).
+        """
         async with self._lock:
             departed = self._hosts.pop(node_id, None)
             if departed is None:
@@ -98,6 +103,7 @@ class CoordinatorService:
             logger.info(
                 event_names.COORDINATOR_HOST_DEPARTED,
                 departed_node_id=node_id,
+                reason=reason,
                 reassigned=[a.node_id for a in decision.assignments],
                 plan_version=self._plan.version,
             )

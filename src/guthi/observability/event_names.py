@@ -19,5 +19,6 @@ HOST_REQUEST_ANSWERED = "host.request.answered"
 
 CLIENT_QUESTION_ANSWERED = "client.question.answered"
 CLIENT_EXPERT_FAILED = "client.expert.failed"
+CLIENT_EXPERT_RETRIED = "client.expert.retried"
 CLIENT_COMBINER_FAILED = "client.combiner.failed"
 CLIENT_ANNOUNCEMENT_SKIPPED = "client.announcement.skipped"

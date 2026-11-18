@@ -432,7 +432,9 @@ class Clock(Protocol):
 
 **ReplayModelServer** returns the recorded text for (question, model) after `compute_s × speed_factor` on the Clock. It lets the whole swarm run in CI on Windows, macOS and Linux with no model installed.
 
-**If hivemind does not install on Windows:** Windows runs use InMemoryRegistry for single-process tests and CI; real multi-machine runs use Linux or macOS nodes. Adding a pure-Python Kademlia adapter is optional later work.
+**If hivemind does not install on Windows** (it has no Windows wheels): Windows runs use InMemoryRegistry for single-process tests, and `RelayRegistry` for emulation and CI with several processes. With `registry.kind: relay` the coordinator keeps an InMemoryRegistry and serves it at `POST /v1/registry/put` and `/v1/registry/get`; other nodes call it over HTTP. Same keys and expiry rules, but central, so it is never used for real multi-machine runs, which use Linux or macOS nodes. Adding a pure-Python Kademlia adapter is optional later work.
+
+**Bootstrap addresses.** Each HivemindRegistry writes its visible multiaddresses to `data/dht_addresses.txt`; the emulation launcher reads the coordinator's file and passes it to the other nodes as `bootstrap_addresses`.
 
 ## DHT keys, heartbeats and expiry
 
@@ -524,6 +526,7 @@ The rules live in `domain/routing/`; the reasons are in the logic doc (Life of a
 3. **Estimate** (`latency_estimator.py`): `network delay + (queue_length + 1) × avg_answer_tokens ÷ tokens_per_s`. The client measures delay (running average of its own request times); hosts report queue and speed; the catalogue gives average answer length.
 4. **Choose hosts** (`host_selector.py`): for each type, the host with the lowest estimate. Skip hosts whose estimate exceeds the expert time budget (`deadline_s − combiner_reserve_s`, 20 − 6 = 14 s by default) and hosts in the 30 s penalty box. Hosts in other regions are allowed; their delay is part of the estimate.
 5. **Missing type**: if no host of a selected type fits the budget anywhere, drop that type. If fewer than 2 types remain, add the next best-scoring type that has a host in budget (general first). If none can be reached, return `timeout` with the text "No expert available right now".
+6. **Retry**: if a call fails (for example the host just left and its announcement has not expired yet), ask the next-best host of the same type once, if one can still answer in the remaining time. The same applies to the combiner. See `docs/decisions.md` D31.
 
 ## Combining on the client
 
@@ -622,7 +625,9 @@ All of this is our own Python code, so it works the same on macOS, Windows and L
 
 **EmulatedTransport** wraps HttpTransport: it waits one-way delay plus jitter before sending and again before returning. Jitter is normal with a standard deviation of 10% of the delay; an optional `loss_rate` makes a call time out. Answers are short text, so bandwidth is ignored.
 
-**Hardware speed (`emulation/hardware_emulator.py`).** Each virtual node has a hardware class. A host pads its reply so the total time is `reference compute time × speed_factor`, where the reference time is the trace's `compute_s` for that model and question (or the real time when no trace exists).
+**Hardware speed (`emulation/hardware_emulator.py`).** Each virtual node has a hardware class (`configs/hardware_classes.yaml`). A host pads its reply so the total time is `compute_s × speed_factor`, where `compute_s` is the model server's own measure of the work: Ollama's prompt and answer durations (which exclude time spent waiting for the shared Ollama), or the trace's `compute_s` with recorded answers. Real time above the target (with 5% plus 0.1 s tolerance for HTTP overhead) is an overrun.
+
+**Fastest class at real speed.** Padding can only slow a node down, so the launcher divides every class's speed factor by the scenario's fastest factor: the fastest class runs at this machine's real speed and every other class keeps its speed ratio to it (with the table below, in a scenario with gpu_24, a mac_16 node runs 2.5 times slower than this Mac). Each node's `tokens_per_s` for the fit check is set the same way from this machine's measured speed on the smallest expert (or `reference_tokens_per_s` with recorded answers), so placement and timing agree.
 
 | Class | Example | Memory for models | speed\_factor |
 | --- | --- | --- | --- |
@@ -641,6 +646,8 @@ The speed factors are placeholders; calibrate them on real machines when possibl
 - If 2 or 3 physical machines are available (lab or friends), repeat one small scenario on them as an extra check.
 
 The thesis states this limitation.
+
+**Departures.** The coordinator logs each departure with a reason: `leave` (the node called `/v1/leave`) or `silent` (its profile expired; MembershipMonitor checks every 10 s and gives newly joined hosts a 10 s grace period). A killed host is detected within about 40 s (37 s measured on localhost with Hivemind).
 
 **Churn (`emulation/churn_controller.py`, same model in the simulator).** Each node alternates between online and offline periods drawn from exponential distributions (for example a mean of 20 minutes online and 5 offline). Churn is reported as the average share of nodes offline (0, 10, 20, 40%). Leaving is abrupt: the process is killed without a goodbye. The coordinator can be excluded from churn. All draws use the scenario seed.
 
@@ -682,6 +689,8 @@ That is 1,200 questions in total. Calibration and test never overlap; each quest
 6. Start churn and the workload (questions sent to client nodes at the scenario's rate).
 7. At the end, stop everything and merge every node's JSON log into `data/runs/<run_id>/` with the scenario file and the git commit hash.
 
+The run folder holds `scenario.yaml`, `nodes/<n>/` (config and log per node), `events.jsonl` (all logs merged by time), `results.jsonl` (one line per question), `churn.jsonl` and `summary.json` (answers by method, latency, departures by reason, repairs and the overrun share). Scenarios can also set `registry_kind` (hivemind or relay), `model_server` (ollama or replay), `embedder`, `network` (jitter, loss) and the paths of the region, hardware-class and catalogue files. `configs/scenarios/emulation_ci.yaml` is a 2-minute run with recorded answers, the hashing embedder and the relay registry, run by CI on every OS (`pytest -m emulation`); `pytest -m dht` runs the Hivemind tests on Linux and macOS.
+
 ### Simulation (`simulation/simulation_engine.py`): hundreds of peers in virtual time
 
 SimPy runs a virtual clock. Peers, the coordinator, churn and the workload are SimPy processes. No model runs: answers, correctness and compute times are replayed from the traces.
@@ -720,6 +729,9 @@ share: true                   # the owner allows hosting
 coordinator: false            # true on the bootstrap node
 roles: auto                   # or a list, e.g. [client]
 bootstrap_addresses: []       # e.g. ["/ip4/192.168.1.10/tcp/31337/p2p/QmBootstrapPeerId"]
+regions_file: null            # round-trip times between regions, e.g. configs/regions.yaml
+dht:
+  listen_addresses: ["/ip4/0.0.0.0/tcp/0"]   # this node's DHT peer; addresses go to data/dht_addresses.txt
 hardware:                     # leave null to measure; set to override (tests, emulation)
   accelerator: auto           # auto | metal | cuda | rocm | cpu
   gpu_memory_gb: null         # needed for cuda / rocm
@@ -735,7 +747,8 @@ model_server:
   max_loaded_models: 2
   replay_file: null            # recorded answers for kind: replay
 registry:
-  kind: hivemind              # hivemind | in_memory
+  kind: hivemind              # hivemind | in_memory (one process) | relay (no Hivemind, e.g. Windows)
+  relay_address: null         # the coordinator's address, for kind relay
 routing:
   deadline_s: 20
   combiner_reserve_s: 6
@@ -754,6 +767,7 @@ placement:
 logging:
   directory: data/logs
   level: INFO
+emulation: null               # set by guthi emulate for virtual nodes
 ```
 
 **An emulation scenario (`configs/scenarios/emulation_small.yaml`)**

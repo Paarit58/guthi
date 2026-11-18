@@ -111,9 +111,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "ollama: needs a real Ollama server (skipped in CI)",
-    "dht: needs the hivemind DHT installed",
+    "dht: starts real Hivemind DHT peers (slow; needs the dht extra)",
+    "emulation: runs guthi emulate with real node processes (slow)",
 ]
-addopts = "-m 'not ollama' --import-mode=importlib"
+# Slow and external tests run only when selected, e.g. pytest -m "dht or emulation".
+addopts = "-m 'not ollama and not dht and not emulation' --import-mode=importlib"
 
 [tool.coverage.run]
 source = ["guthi"]
