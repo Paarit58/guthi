@@ -127,7 +127,14 @@ async def test_answers_with_a_real_ollama() -> None:
         server = OllamaModelServer(client)
         await server.ensure_loaded(model)
 
-        result = await server.generate(model, "", "What is 2 + 2? Reply with a number.", 16)
+        # Room to finish: small math models explain their steps before the answer.
+        result = await server.generate(
+            model,
+            "Answer the question clearly and correctly. End with 'Answer: <value>'.",
+            "What is 2 + 2?",
+            max_tokens=256,
+        )
 
     assert "4" in result.text
-    assert result.output_tokens > 0
+    assert 0 < result.output_tokens <= 256
+    assert result.compute_s > 0

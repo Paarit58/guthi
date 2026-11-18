@@ -14,7 +14,7 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 | Check | Task | Needs | Command |
 | --- | --- | --- | --- |
-| Ollama adapter against a real Ollama | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
+| ~~Ollama adapter against a real Ollama~~ **done 2026-11-18** (passed after giving the test 256 tokens) | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
 | `guthi node` + `guthi ask` with real models | 5 | Ollama + all models, `embed` extra | see README |
 | 30-minute emulation with churn, at least one departure and repair, overruns under 5% | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
 | Benchmark traces: every model on 1,200 questions, matching check, combiner traces (about 1 to 2 days unattended) | 8 | Ollama + all models, `embed` extra, internet for Hugging Face | `uv run guthi evaluate traces` |
