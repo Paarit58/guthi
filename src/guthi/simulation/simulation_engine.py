@@ -632,7 +632,7 @@ def simulate_scenario(
             "node_count": sum(group.count for group in scenario.nodes),
             "placement_policy": scenario.placement.policy,
             "min_expert_types": scenario.routing.min_expert_types,
-            "catalogue_file": str(scenario.catalogue_file),
+            "catalogue_file": scenario.catalogue_file.as_posix(),
         },
         "per_seed": per_seed,
         "summary": summarise_seeds(per_seed),

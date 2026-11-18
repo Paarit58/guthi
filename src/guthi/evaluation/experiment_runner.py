@@ -99,7 +99,7 @@ class ExperimentRunner:
             "node_count": sum(group.count for group in scenario.nodes),
             "placement_policy": scenario.placement.policy,
             "min_expert_types": scenario.routing.min_expert_types,
-            "catalogue_file": str(scenario.catalogue_file),
+            "catalogue_file": scenario.catalogue_file.as_posix(),
         }
 
     def _write_results(self, rows: list[dict[str, Any]], metrics: dict[str, Any]) -> None:
