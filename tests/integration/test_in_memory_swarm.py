@@ -19,9 +19,9 @@ COMBINED_TEXT = "Each pen costs Rs 13.5 after the discount, so 12 cost Rs 162.\n
 
 RECORDINGS = {
     ("qwen2-math:1.5b", PENS): result("12 x 15 = 180, minus 10% = 162.\nAnswer: 162"),
-    ("qwen3:4b", PENS): result("12 pens at Rs 15 cost Rs 180.\nAnswer: 180"),
+    ("qwen3:4b-instruct", PENS): result("12 pens at Rs 15 cost Rs 180.\nAnswer: 180"),
     ("qwen2-math:1.5b", TWO_PLUS_TWO): result("2 + 2 = 4\nAnswer: 4"),
-    ("qwen3:4b", TWO_PLUS_TWO): result("Two plus two is four.\nAnswer: 4"),
+    ("qwen3:4b-instruct", TWO_PLUS_TWO): result("Two plus two is four.\nAnswer: 4"),
 }
 
 
@@ -29,7 +29,7 @@ RECORDINGS = {
 async def swarm(tmp_path: Path) -> AsyncIterator[InProcessSwarm]:
     """Coordinator (client-only), then a combiner host, a general host and a math host."""
     swarm = InProcessSwarm(dict(RECORDINGS), tmp_path)
-    _record_combiner_answer(swarm, PENS)  # the combiner runs qwen3:4b too
+    _record_combiner_answer(swarm, PENS)  # the combiner runs qwen3:4b-instruct too
     await swarm.start_node("coord", coordinator=True, roles=["client"])
     yield swarm
     await swarm.stop()
@@ -181,8 +181,8 @@ def _record_combiner_answer(swarm: InProcessSwarm, question: str) -> None:
     """Record the combiner's answer for whatever prompt it receives about this question."""
 
     math_text = RECORDINGS[("qwen2-math:1.5b", question)].text
-    general_text = RECORDINGS[("qwen3:4b", question)].text
-    for combiner_model in ("qwen3:4b", "qwen2.5:7b"):  # whichever variant the host runs
+    general_text = RECORDINGS[("qwen3:4b-instruct", question)].text
+    for combiner_model in ("qwen3:4b-instruct", "qwen2.5:7b"):  # whichever variant the host runs
         _record_combiner_answer_for(swarm, question, math_text, general_text, combiner_model)
 
 

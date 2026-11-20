@@ -138,3 +138,14 @@ async def test_answers_with_a_real_ollama() -> None:
     assert "4" in result.text
     assert 0 < result.output_tokens <= 256
     assert result.compute_s > 0
+
+
+def test_removes_reasoning_that_leaked_into_the_answer() -> None:
+    from guthi.adapters.model_server.ollama_model_server import remove_reasoning
+
+    assert (
+        remove_reasoning("Okay, let me think... 180 - 18 = 162.\n</think>\n\nAnswer: 162")
+        == "Answer: 162"
+    )
+    assert remove_reasoning("<think>hmm</think>Answer: B") == "Answer: B"
+    assert remove_reasoning("Answer: 4") == "Answer: 4"

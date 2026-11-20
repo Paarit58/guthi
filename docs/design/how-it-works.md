@@ -26,11 +26,11 @@ Guthi is one program that any computer runs. Computers join a peer-to-peer netwo
 
 | Expert type | Ollama model | Size at 4-bit |
 | --- | --- | --- |
-| general | `qwen3:1.7b` (small) or `qwen3:4b` (larger), thinking mode off | about 1.4 GB / 2.5 GB |
+| general | `qwen3:1.7b` (small, thinking mode off) or `qwen3:4b-instruct` (larger, non-thinking build) | about 1.4 GB / 2.5 GB |
 | math | `qwen2-math:1.5b` | about 0.9 GB |
 | code | `qwen2.5-coder:1.5b` or `qwen2.5-coder:3b` | about 1.1 GB / 2 GB |
 | medical | `medgemma1.5:4b` | about 3.3 GB |
-| combiner | `qwen3:4b`, or `qwen2.5:7b` on a strong peer | about 2.5 GB / 4.7 GB |
+| combiner | `qwen3:4b-instruct`, or `qwen2.5:7b` on a strong peer | about 2.5 GB / 4.7 GB |
 
 Sizes are approximate; check them with `ollama list` after pulling.
 
@@ -60,7 +60,7 @@ experts:
     description: "Reads several answers and writes the best final answer"
     role: combiner
     variants:
-      - {ollama: "qwen3:4b", memory_gb: 2.5}
+      - {ollama: "qwen3:4b-instruct", memory_gb: 2.5}
       - {ollama: "qwen2.5:7b", memory_gb: 4.7}
 ```
 

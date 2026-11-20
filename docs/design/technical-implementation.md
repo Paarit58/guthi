@@ -64,7 +64,7 @@ Python 3.11 or newer, managed with **uv**. Every library below installs with pip
 | Quality | ruff (lint and format), mypy, pre-commit | Consistent style and type checking |
 | CI | GitHub Actions matrix: ubuntu-latest, macos-latest, windows-latest | Proves OS independence on every push |
 
-**Models (4-bit, through Ollama):** general `qwen3:1.7b` / `qwen3:4b` (thinking off), math `qwen2-math:1.5b`, code `qwen2.5-coder:1.5b` / `:3b`, medical `medgemma1.5:4b`, combiner `qwen3:4b` / `qwen2.5:7b`. The list and sizes live in `catalogue/experts.yaml`; the logic doc's model table is the reference. Check sizes with `ollama list` after pulling.
+**Models (4-bit, through Ollama):** general `qwen3:1.7b` (thinking off) / `qwen3:4b-instruct` (non-thinking build; the plain `qwen3:4b` tag now always thinks, see `docs/decisions.md` D59), math `qwen2-math:1.5b`, code `qwen2.5-coder:1.5b` / `:3b`, medical `medgemma1.5:4b`, combiner `qwen3:4b` / `qwen2.5:7b`. The list and sizes live in `catalogue/experts.yaml`; the logic doc's model table is the reference. Check sizes with `ollama list` after pulling.
 
 ## Repository structure
 

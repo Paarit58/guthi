@@ -15,7 +15,7 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 | Check | Task | Needs | Command |
 | --- | --- | --- | --- |
 | ~~Ollama adapter against a real Ollama~~ **done 2026-11-18** (passed after giving the test 256 tokens) | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
-| `guthi node` + `guthi ask` with real models | 5 | Ollama + all models, `embed` extra | see README |
+| `guthi node` + `guthi ask` with real models (first run 2026-11-20: correct answer, found D59; re-check after D59) | 5 | Ollama + all models, `embed` extra | see README |
 | 30-minute emulation with churn, at least one departure and repair, overruns under 5% | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
 | Benchmark traces: every model on 1,200 questions, matching check, combiner traces (about 1 to 2 days unattended) | 8 | Ollama + all models, `embed` extra, internet for Hugging Face | `uv run guthi evaluate traces` |
 | Set the default selection rule from the trace report in `configs/node.example.yaml` and how-it-works.md | 8 | the trace report | read `data/reports/traces.md` |
@@ -29,6 +29,23 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 ---
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
+
+### D59. `qwen3:4b-instruct` instead of `qwen3:4b`; leaked reasoning is removed — applied (2026-11-20)
+- **What:** the larger general variant and the smaller combiner are now
+  `qwen3:4b-instruct` (same size, 2.5 GB). The Ollama adapter also removes anything up to
+  `</think>` from an answer.
+- **Why:** the first real run (`guthi ask`, step 5 check) answered correctly (Rs 162) but
+  the answer contained the model's whole chain of thought, ending in `</think>`, and took
+  12.4 s of the 14 s expert budget. The Ollama library's `qwen3:4b` tag is now the
+  thinking-only 2507 build: it reasons even with `think: false` and puts the reasoning in
+  the answer text (checked on Ollama 0.40.16: "What is 2+2?" gave 120 tokens of reasoning).
+  `qwen3:4b-instruct` is the non-thinking build of the same model: "2 + 2 = 4." in 9 tokens.
+  `qwen3:1.7b` still obeys `think: false` and is unchanged.
+- **Alternative:** keep the thinking model and allow longer deadlines (it spends most of
+  its time reasoning), or use `qwen2.5:3b` as the larger general model.
+- **Setup:** `ollama pull qwen3:4b-instruct`; the plain `qwen3:4b` is no longer used.
+- **Where:** `catalogue/*.yaml`, `adapters/model_server/ollama_model_server.py`
+  (`remove_reasoning`), design docs' model tables.
 
 ### D10. The combiner's typical answer is 200 tokens, not 300 — applied
 - **What:** `catalogue/experts.yaml`, combiner `avg_answer_tokens: 200`.

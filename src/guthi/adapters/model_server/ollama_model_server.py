@@ -8,6 +8,18 @@ from guthi.domain.errors import ModelServerError
 from guthi.ports.model_server import GenerateResult
 
 _NANOSECONDS_PER_SECOND = 1e9
+_END_OF_REASONING = "</think>"
+
+
+def remove_reasoning(text: str) -> str:
+    """Drop a reasoning section that leaked into the answer (everything up to </think>).
+
+    Some models (the qwen3 2507 thinking builds) reason even when asked not to and put
+    their reasoning in the answer text; only the part after it is the answer (D59).
+    """
+    if _END_OF_REASONING not in text:
+        return text
+    return text.rsplit(_END_OF_REASONING, 1)[1].strip()
 
 
 class OllamaModelServer:
@@ -69,7 +81,7 @@ class OllamaModelServer:
             raise ModelServerError(f"Ollama reply for {ollama_model} has no message") from error
         compute_ns = reply.get("prompt_eval_duration", 0) + reply.get("eval_duration", 0)
         return GenerateResult(
-            text=text,
+            text=remove_reasoning(text),
             prompt_tokens=reply.get("prompt_eval_count", 0),
             output_tokens=reply.get("eval_count", 0),
             compute_s=compute_ns / _NANOSECONDS_PER_SECOND,
