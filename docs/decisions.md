@@ -30,6 +30,25 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
 
+### D60. An emulation scenario sized for one Mac — applied (2026-11-21)
+- **What:** `configs/scenarios/emulation_single_mac.yaml`: 12 `mac_16` nodes in 2 regions
+  (7 ktm, 5 pkr), 1 question per 20 s for 60 minutes, churn 20% offline (10 min on,
+  2.5 min off). Ollama started with `OLLAMA_NUM_PARALLEL=2 OLLAMA_MAX_LOADED_MODELS=4`.
+- **Why:** the first run (`docs/results/2026-11-20-emulation-small.md`) was not valid:
+  one shared GPU served 8 nodes at 1 question per 5 s (29% overruns), the `gpu_24` class
+  slowed every Mac node 2.5x, and 6 hosts in 4 regions left code and medical unplaced and
+  repair without a candidate. This scenario keeps the GPU mostly idle, runs hosts at the
+  Mac's real speed, and places both combiners plus all 4 experts and a spare in each region
+  (checked in the simulator: ktm = 2 combiners, general, math, code, medical, general;
+  pkr = general, math, code, medical, general).
+- **Ollama settings:** 2 requests at once because one question's experts are asked in
+  parallel; with 1, the second always waited for the first and counted as an overrun.
+  Ollama's own timing then includes the shared-GPU slowdown, so overruns still flag any
+  real queueing beyond that. 4 loaded models: the 4 different models placed stay in memory
+  (about 9 GB of 24 GB), so none is swapped in and out.
+- **Not a substitute** for realistic scale: large swarms and timing at scale belong to the
+  simulator (step 10), validated against a light emulation (step 11).
+
 ### D59. `qwen3:4b-instruct` instead of `qwen3:4b`; leaked reasoning is removed — applied (2026-11-20)
 - **What:** the larger general variant and the smaller combiner are now
   `qwen3:4b-instruct` (same size, 2.5 GB). The Ollama adapter also removes anything up to
