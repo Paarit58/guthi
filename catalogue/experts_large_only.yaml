@@ -32,7 +32,7 @@ experts:
     description: "diseases, symptoms, medicines, dosage and health advice"
     role: expert
     variants:
-      - {ollama: "medgemma1.5:4b", memory_gb: 3.3}
+      - {ollama: "medgemma:4b", memory_gb: 3.3}
     examples_file: examples/medical.txt
     avg_answer_tokens: 300
 

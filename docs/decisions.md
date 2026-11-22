@@ -16,7 +16,7 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 | --- | --- | --- | --- |
 | ~~Ollama adapter against a real Ollama~~ **done 2026-11-18** (passed after giving the test 256 tokens) | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
 | ~~`guthi node` + `guthi ask` with real models~~ **done 2026-11-20**: correct answers (Rs 162 in 3.2 s after D59; 12.4 s before) | 5 | Ollama + all models, `embed` extra | see README |
-| 30-minute emulation with churn, at least one departure and repair, overruns under 5% (first run 2026-11-20: works, but 29% overruns and 0 repairs; see `docs/results/2026-11-20-emulation-small.md`) | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
+| 30-minute emulation with churn, at least one departure and repair, overruns under 5% (run 1, 2026-11-20: works, but 29% overruns and 0 repairs; run 2, 2026-11-21, single-Mac scenario: 20 repairs, 10.5% overruns, 35% timeouts from MedGemma 1.5 (D61); see `docs/results/`) | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
 | Benchmark traces: every model on 1,200 questions, matching check, combiner traces (about 1 to 2 days unattended) | 8 | Ollama + all models, `embed` extra, internet for Hugging Face | `uv run guthi evaluate traces` |
 | Set the default selection rule from the trace report in `configs/node.example.yaml` and how-it-works.md | 8 | the trace report | read `data/reports/traces.md` |
 | Experiments and charts (B1, E2, E3 x6, E4 x3, 3 seeds each, 30 min per run: about 16 hours) | 9 | the traces above + Ollama | `uv run guthi evaluate run configs/scenarios/experiments/<name>.yaml`, then `uv run guthi evaluate plot <ids...>` |
@@ -29,6 +29,24 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 ---
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
+
+### D61. `medgemma:4b` instead of `medgemma1.5:4b`; its reasoning markers are removed — applied (2026-11-22)
+- **What:** the medical expert is now `medgemma:4b` (MedGemma 1, same 3.3 GB size). The
+  Ollama adapter also removes anything up to `<unused95>`, MedGemma 1.5's end-of-reasoning
+  marker, as it already does for `</think>`.
+- **Why:** in the second emulation run (`docs/results/2026-11-21-emulation-single-mac.md`)
+  medical answers took a median of 43 s and 1,024 tokens (the safety cap), so they always
+  missed the 14 s budget and slowed the shared GPU for every other expert. MedGemma 1.5
+  writes a long hidden reasoning section (`<unused94> thought ... <unused95>`) before every
+  answer; Ollama does not treat it as thinking, so `think: false` cannot turn it off
+  ("How long does a common cold last?": 410 tokens, 9.4 s). `medgemma:4b` answers directly:
+  25 tokens in 0.5 s for the same question, 37 tokens for the resting heart rate, and 498
+  tokens (11.5 s) for snake-bite first aid; all correct, all ending with "Answer:" when asked.
+- **Alternative:** keep MedGemma 1.5 and strip its reasoning (still pays the time), or give
+  medical a longer budget.
+- **Setup:** `ollama pull medgemma:4b`; `medgemma1.5:4b` is no longer used.
+- **Where:** `catalogue/experts.yaml`, `catalogue/experts_large_only.yaml`,
+  `adapters/model_server/ollama_model_server.py` (`remove_reasoning`), design docs.
 
 ### D60. An emulation scenario sized for one Mac — applied (2026-11-21)
 - **What:** `configs/scenarios/emulation_single_mac.yaml`: 12 `mac_16` nodes in 2 regions

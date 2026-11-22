@@ -149,3 +149,8 @@ def test_removes_reasoning_that_leaked_into_the_answer() -> None:
     )
     assert remove_reasoning("<think>hmm</think>Answer: B") == "Answer: B"
     assert remove_reasoning("Answer: 4") == "Answer: 4"
+    medgemma = (
+        "<unused94> thought\n1. Identify the question...<unused95>"
+        "A cold lasts 7 to 10 days.\n\nAnswer: 7-10 days"
+    )
+    assert remove_reasoning(medgemma) == "A cold lasts 7 to 10 days.\n\nAnswer: 7-10 days"
