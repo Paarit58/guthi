@@ -66,7 +66,13 @@ def result(text: str, compute_s: float = 0.01) -> GenerateResult:
 class InProcessSwarm:
     """Builds and stops nodes that share one registry and one transport."""
 
-    def __init__(self, recordings: dict[tuple[str, str], GenerateResult], tmp_path: Path) -> None:
+    def __init__(
+        self,
+        recordings: dict[tuple[str, str], GenerateResult],
+        tmp_path: Path,
+        catalogue_file: Path = CATALOGUE_FILE,
+    ) -> None:
+        self.catalogue_file = catalogue_file
         self.clock = SystemClock()
         self.registry = InMemoryRegistry(self.clock)
         self.transport = InProcessTransport()
@@ -100,7 +106,7 @@ class InProcessSwarm:
             embedder=KeywordEmbedder(),
             clock=self.clock,
         )
-        runtime = NodeRuntime(settings, CATALOGUE_FILE, adapters)
+        runtime = NodeRuntime(settings, self.catalogue_file, adapters)
         self.transport.register(runtime)
         await runtime.start(should_serve_http=False)
         self.runtimes.append(runtime)

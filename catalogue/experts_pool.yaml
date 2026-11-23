@@ -1,0 +1,39 @@
+# The model pool for Avengers-style routing (decisions D69, D71): the first one-night run.
+# Routing picks models by measured accuracy, so the expert types here only give each model
+# its system prompt and let placement put it on a host. Variants are smallest first.
+# Not in the pool yet: the coder models (no code benchmark area yet).
+experts:
+  - id: general
+    description: "general knowledge, everyday questions, explanations, writing and reasoning"
+    role: expert
+    variants:
+      - {ollama: "qwen3:1.7b", memory_gb: 1.4}          # small; thinking turned off
+      - {ollama: "qwen3:4b-instruct", memory_gb: 2.5}   # small; non-thinking build (D59)
+      - {ollama: "qwen2.5:7b", memory_gb: 4.7}          # medium
+      - {ollama: "llama3.1:8b", memory_gb: 4.9}         # medium, a second model family
+    examples_file: examples/general.txt
+    avg_answer_tokens: 250
+
+  - id: math
+    description: "arithmetic, algebra, word problems and step-by-step calculation"
+    role: expert
+    variants:
+      - {ollama: "qwen2-math:1.5b", memory_gb: 1.0}
+    examples_file: examples/math.txt
+    avg_answer_tokens: 250
+
+  - id: medical
+    description: "diseases, symptoms, medicines, dosage and health advice"
+    role: expert
+    variants:
+      - {ollama: "medgemma:4b", memory_gb: 3.3}         # MedGemma 1 (D61)
+    examples_file: examples/medical.txt
+    avg_answer_tokens: 300
+
+  - id: combiner
+    description: "reading several answers and writing the best final answer"
+    role: combiner
+    variants:
+      - {ollama: "qwen3:4b-instruct", memory_gb: 2.5}
+      - {ollama: "qwen2.5:7b", memory_gb: 4.7}
+    avg_answer_tokens: 200

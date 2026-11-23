@@ -1,8 +1,9 @@
-"""Extract the final number or option from an answer text.
+"""Extract the final number, option or label from an answer text.
 
 Without a known answer kind (agreement between experts) only explicit markers count:
 "Answer:", "####" or "answer is". With a known kind (benchmark scoring) the last number,
-or the last standalone A to D, is used when no marker gives a value.
+or the last standalone A to D, is used when no marker gives a value. A label (a short exact
+answer such as "yes", "valid" or "(F)") is only read after a marker.
 """
 
 import re
@@ -15,16 +16,18 @@ class AnswerKind(StrEnum):
     """The kind of short answer a question expects."""
 
     NUMBER = "number"
-    OPTION = "option"
+    OPTION = "option"  # a letter A to D
+    LABEL = "label"  # a short exact answer: yes/no, true/false, valid/invalid, (A) to (R)
 
 
 @dataclass(frozen=True)
 class ExtractedValue:
-    """A final value: a decimal number or an option letter A to D."""
+    """A final value: a decimal number, an option letter A to D, or a normalised label."""
 
     kind: AnswerKind
     number: Decimal | None = None
     option: str | None = None
+    label: str | None = None
 
 
 _MARKER_PATTERN = re.compile(r"answer\s*:|####|answer is", re.IGNORECASE)
@@ -34,6 +37,19 @@ _LEADING_OPTION_PATTERN = re.compile(r"^\s*(?:\(([A-Da-d])\)|([A-D])(?![\w]))")
 _LEADING_OPTION_ANY_CASE_PATTERN = re.compile(r"^\s*\(?([A-Da-d])(?![\w])")
 _STANDALONE_OPTION_PATTERN = re.compile(r"\b([A-D])\b")
 _CURRENCY_PATTERN = re.compile(r"(?:rs\.?|npr|inr|usd|eur|[$€£₹])", re.IGNORECASE)
+# A label: a letter in parentheses, "(F)", or the first word, without markdown or punctuation.
+_LABEL_LETTER_PATTERN = re.compile(r"^\(([a-z])\)")
+_LABEL_WORD_PATTERN = re.compile(r"^[a-z0-9]+")
+
+
+def normalise_label(text: str) -> str:
+    """The comparable form of a label: "(B)" -> "b", " True. " -> "true", "**Yes**" -> "yes"."""
+    cleaned = text.strip().strip("*_`'\"").strip().lower()
+    letter = _LABEL_LETTER_PATTERN.match(cleaned)
+    if letter is not None:
+        return letter.group(1)
+    word = _LABEL_WORD_PATTERN.match(cleaned)
+    return word.group(0) if word is not None else ""
 
 
 class AnswerExtractor:
@@ -44,6 +60,11 @@ class AnswerExtractor:
     ) -> ExtractedValue | None:
         """Return the final value of the text, or None for free text."""
         after_marker = _find_text_after_last_marker(text)
+        if expected_kind is AnswerKind.LABEL:
+            if after_marker is None or not after_marker.strip():
+                return None
+            label = normalise_label(after_marker.strip().splitlines()[0])
+            return ExtractedValue(kind=AnswerKind.LABEL, label=label) if label else None
         if after_marker is not None:
             value = _read_value_after_marker(after_marker, expected_kind)
             if value is not None:

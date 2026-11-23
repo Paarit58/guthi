@@ -41,6 +41,8 @@ routing:
   selection_gap: 0.05
   agreement_similarity: 0.9
   penalty_box_s: 30
+  method: similarity          # similarity | accuracy (Avengers-style; needs catalogue/routing/profile.json)
+  team_size: 2                # accuracy routing: models asked per question
 host:
   safety_cap_tokens: 1024
 placement:

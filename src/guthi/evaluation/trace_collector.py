@@ -52,30 +52,35 @@ class TraceCollector:
         self._scorer = scorer or AnswerScorer()
         self._extractor = AnswerExtractor()
 
-    async def collect_expert_traces(self, questions: Sequence[BenchmarkQuestion]) -> int:
-        """Record every expert variant on every question; return how many were new."""
+    async def collect_expert_traces(
+        self, questions: Sequence[BenchmarkQuestion], models: Sequence[str] | None = None
+    ) -> int:
+        """Record each model on every question; return how many answers were new.
+
+        models: the models to trace (default: every expert variant in the catalogue). A model
+        not in the catalogue (a single-model baseline such as qwen3:14b) answers with the
+        general expert's prompt (decisions D71).
+        """
         new_count = 0
-        for expert_type in self._catalogue.list_experts():
-            for variant in expert_type.variants:
-                model = variant.ollama_model
-                done = {r.question_id for r in self._store.load_expert_records(model)}
-                todo = [q for q in questions if q.question_id not in done]
-                if not todo:
-                    continue
-                await self._model_server.ensure_loaded(model)
-                for index, question in enumerate(todo, start=1):
-                    record = await self._record_expert(expert_type, model, question)
-                    if record is not None:
-                        self._store.append_expert_record(record)
-                        new_count += 1
-                    if index % 25 == 0:
-                        logger.info(
-                            "evaluation.traces.progress",
-                            ollama_model=model,
-                            done=index,
-                            total=len(todo),
-                        )
-                await self._model_server.unload(model)
+        for expert_type, model in self._list_models_to_trace(models):
+            done = {r.question_id for r in self._store.load_expert_records(model)}
+            todo = [q for q in questions if q.question_id not in done]
+            if not todo:
+                continue
+            await self._model_server.ensure_loaded(model)
+            for index, question in enumerate(todo, start=1):
+                record = await self._record_expert(expert_type, model, question)
+                if record is not None:
+                    self._store.append_expert_record(record)
+                    new_count += 1
+                if index % 25 == 0:
+                    logger.info(
+                        "evaluation.traces.progress",
+                        ollama_model=model,
+                        done=index,
+                        total=len(todo),
+                    )
+            await self._model_server.unload(model)
         return new_count
 
     async def collect_matching_scores(
@@ -138,6 +143,97 @@ class TraceCollector:
                 if is_loaded:
                     await self._model_server.unload(model)
         return new_count
+
+    async def collect_combiner_traces_for_teams(
+        self,
+        questions: Sequence[BenchmarkQuestion],
+        teams: dict[str, list[str]],
+    ) -> int:
+        """Accuracy routing (D69): run every combiner variant on each question's team of
+        models (best first) when their recorded answers disagree. Keyed by the models."""
+        new_count = 0
+        records = {
+            m: {r.question_id: r for r in self._store.load_expert_records(m)}
+            for m in {m for team in teams.values() for m in team}
+        }
+        type_of = {
+            v.ollama_model: t.expert_type_id
+            for t in self._catalogue.list_experts()
+            for v in t.variants
+        }
+        for combiner in self._catalogue.list_combiners():
+            for variant in combiner.variants:
+                model = variant.ollama_model
+                done = {
+                    (r.question_id, tuple(r.combined_ollama_models))
+                    for r in self._store.load_combiner_records(model)
+                }
+                is_loaded = False
+                for question in questions:
+                    team = teams.get(question.question_id, [])
+                    answers = [
+                        records[m][question.question_id]
+                        for m in team
+                        if question.question_id in records.get(m, {})
+                    ]
+                    if len(answers) < 2 or (question.question_id, tuple(team)) in done:
+                        continue
+                    values = [
+                        self._extractor.extract_value(a.text, question.answer_kind) for a in answers
+                    ]
+                    if None not in values and len(set(values)) == 1:
+                        continue  # they agree: no combiner needed
+                    if not is_loaded:
+                        await self._model_server.ensure_loaded(model)
+                        is_loaded = True
+                    prompt = build_combiner_prompt(
+                        question.text,
+                        [
+                            (type_of.get(a.ollama_model, ExpertTypeId("general")), a.text)
+                            for a in answers
+                        ],
+                    )
+                    try:
+                        result = await self._model_server.generate(
+                            model, prompt.system_prompt, prompt.user_prompt, self._safety_cap_tokens
+                        )
+                    except ModelServerError as error:
+                        logger.warning(
+                            "evaluation.traces.failed", ollama_model=model, error=str(error)
+                        )
+                        continue
+                    self._store.append_combiner_record(
+                        TraceRecord(
+                            question_id=question.question_id,
+                            benchmark=question.benchmark,
+                            expert_type_id=COMBINER_TYPE_ID,
+                            ollama_model=model,
+                            text=result.text,
+                            is_correct=self._scorer.is_correct(
+                                result.text, question.answer_kind, question.correct_answer
+                            ),
+                            prompt_tokens=result.prompt_tokens,
+                            output_tokens=result.output_tokens,
+                            compute_s=result.compute_s,
+                            combined_expert_type_ids=[
+                                type_of.get(a.ollama_model, ExpertTypeId("general"))
+                                for a in answers
+                            ],
+                            combined_ollama_models=[a.ollama_model for a in answers],
+                        )
+                    )
+                    new_count += 1
+                if is_loaded:
+                    await self._model_server.unload(model)
+        return new_count
+
+    def _list_models_to_trace(self, models: Sequence[str] | None) -> list[tuple[ExpertType, str]]:
+        """(expert type for the prompt, model): catalogue variants, or the given models."""
+        by_model = {v.ollama_model: t for t in self._catalogue.list_experts() for v in t.variants}
+        if not models:
+            return [(t, v.ollama_model) for t in self._catalogue.list_experts() for v in t.variants]
+        general = self._catalogue.get_expert_type(ExpertTypeId("general"))
+        return [(by_model.get(m, general), m) for m in models]
 
     def _list_disagreeing_teams(
         self, question: BenchmarkQuestion, answers: dict[ExpertTypeId, TraceRecord]

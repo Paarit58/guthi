@@ -198,3 +198,48 @@ def _record_combiner_answer_for(
     ):
         prompt = build_combiner_prompt(question, answers)
         swarm.recordings[(model, prompt.user_prompt)] = result(COMBINED_TEXT)
+
+
+async def test_accuracy_routing_asks_the_most_accurate_models(tmp_path: Path) -> None:
+    """routing.method accuracy: the team comes from catalogue/routing/profile.json (D69)."""
+    import shutil
+
+    from guthi.domain.models.routing_profile import ClusterProfile, RoutingProfile
+
+    from tests.integration import in_process_swarm
+
+    catalogue_dir = tmp_path / "catalogue"
+    shutil.copytree(in_process_swarm.CATALOGUE_FILE.parent, catalogue_dir)
+    profile = RoutingProfile(
+        embedder_model="keyword",
+        models=["qwen3:4b-instruct", "qwen2-math:1.5b"],
+        overall_accuracy_by_model={"qwen3:4b-instruct": 0.8, "qwen2-math:1.5b": 0.5},
+        # KeywordEmbedder dimensions: math, code, medical, general. Numbers -> math cluster.
+        clusters=[
+            ClusterProfile(
+                centroid=[1.0, 0.0, 0.0, 0.0],
+                question_count=20,
+                accuracy_by_model={"qwen3:4b-instruct": 0.85, "qwen2-math:1.5b": 0.95},
+            )
+        ],
+        unfamiliar_below_similarity=0.5,
+    )
+    (catalogue_dir / "routing").mkdir()
+    (catalogue_dir / "routing" / "profile.json").write_text(profile.model_dump_json(), "utf-8")
+
+    swarm = InProcessSwarm(
+        dict(RECORDINGS), tmp_path / "nodes", catalogue_file=catalogue_dir / "experts.yaml"
+    )
+    _record_combiner_answer(swarm, PENS)
+    await swarm.start_node("coord", coordinator=True, roles=["client"])
+    await start_hosts(swarm)
+    client = await swarm.start_node(
+        "client", share=False, routing={"method": "accuracy", "team_size": 2}
+    )
+    assert client.question_service is not None
+
+    answer = await client.question_service.ask(PENS)
+
+    assert sorted(answer.experts_asked) == ["general", "math"]  # both pool models, best first
+    assert answer.method is AnswerMethod.COMBINED
+    await swarm.stop()

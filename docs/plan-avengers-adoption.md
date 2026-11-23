@@ -1,7 +1,6 @@
 # Plan: adopting Avengers-style routing (draft, 2026-11-23)
 
-Part of `docs/thesis-plan.md` (Part 1). Status: **Phase A decided (12-hour setup); Phase B next.** Nothing has been run or
-changed in the code yet.
+Part of `docs/thesis-plan.md` (Part 1). Status: **Phases A and B done (2026-11-23); Phase C (the overnight run) next.**
 
 ## The idea in brief
 
@@ -120,6 +119,9 @@ hook), and compare it with gap filling and random placement at scale.
 ## Status
 
 - Phase A decided (2026-11-23): the 12-hour setup above.
-- Next: Phase B (code changes). No models, traces or emulations are run without asking.
+- Phase B done (2026-11-23): accuracy routing, ARC and BIG-Bench Hard, the model pool and
+  the 12-hour config (decisions D69 to D71); branch `step-14-accuracy-routing`. The 1,000
+  questions are already sampled in `data/traces/questions.jsonl`.
+- Next: Phase C, the overnight run. No models, traces or emulations are run without asking.
 - Later nights: add the coder models and the code area; optionally raise test questions to
   200 per area for tighter results.

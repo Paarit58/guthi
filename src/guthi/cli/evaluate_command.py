@@ -22,6 +22,7 @@ from guthi.evaluation.baselines import PETALS_70B_REFERENCE, compute_single_mode
 from guthi.evaluation.benchmark_loader import BenchmarkLoader, BenchmarkQuestion
 from guthi.evaluation.experiment_runner import DEFAULT_SEED_COUNT, ExperimentRunner
 from guthi.evaluation.result_plots import load_experiments, plot_experiments
+from guthi.evaluation.routing_profile_builder import create_routing_profile, form_teams
 from guthi.evaluation.trace_collector import TraceCollector
 from guthi.evaluation.trace_report import build_trace_report
 from guthi.evaluation.trace_store import TraceStore
@@ -173,7 +174,12 @@ async def _collect_traces(settings: EvaluationSettings) -> None:
             store,
             settings.safety_cap_tokens,
         )
-        await collector.collect_expert_traces(questions)
+        # The routed pool on every question; single-model baselines on test questions only (D71).
+        await collector.collect_expert_traces(questions, settings.trace_models or None)
+        if settings.baseline_models:
+            await collector.collect_expert_traces(
+                [q for q in questions if q.split == "test"], settings.baseline_models
+            )
         embedder: Embedder = (
             HashingEmbedder()
             if settings.embedder_kind == "hashing"
@@ -185,17 +191,39 @@ async def _collect_traces(settings: EvaluationSettings) -> None:
         }
         vectors = await build_expert_vectors(embedder, examples)
         await collector.collect_matching_scores(questions, embedder, vectors)
-        for split in settings.combiner_splits:
-            await collector.collect_combiner_traces(
-                [q for q in questions if q.split == split], _create_selector(settings)
+        if settings.routing_method == "accuracy":
+            # Avengers-style (D69): clusters and per-model accuracy from the calibration traces;
+            # the combiner is then recorded on exactly the teams this router forms.
+            pool = settings.trace_models or [
+                v.ollama_model for t in catalogue.list_experts() for v in t.variants
+            ]
+            profile = await create_routing_profile(
+                store, embedder, _embedder_model_name(settings), pool, settings
             )
+            teams = form_teams(profile, store.load_question_clusters(), settings.team_size)
+            for split in settings.combiner_splits:
+                await collector.collect_combiner_traces_for_teams(
+                    [q for q in questions if q.split == split], teams
+                )
+        else:
+            for split in settings.combiner_splits:
+                await collector.collect_combiner_traces(
+                    [q for q in questions if q.split == split], _create_selector(settings)
+                )
     store.export_parquet()
+
+
+def _embedder_model_name(settings: EvaluationSettings) -> str:
+    return "hashing" if settings.embedder_kind == "hashing" else "all-MiniLM-L6-v2"
 
 
 def _write_report(settings: EvaluationSettings) -> None:
     catalogue = load_expert_catalogue(settings.catalogue_file)
     report = build_trace_report(
-        TraceStore(settings.traces_directory), catalogue, _create_selector(settings)
+        TraceStore(settings.traces_directory),
+        catalogue,
+        _create_selector(settings),
+        settings.team_size,
     )
     settings.reports_directory.mkdir(parents=True, exist_ok=True)
     report_file = settings.reports_directory / "traces.md"

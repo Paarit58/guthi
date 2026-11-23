@@ -48,6 +48,7 @@ from guthi.domain.registry_keys import (
     NODES_KEY,
     build_experts_key,
 )
+from guthi.domain.routing.accuracy_router import AccuracyRouter
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.domain.routing.host_selector import HostChoice, HostSelector
 from guthi.domain.routing.latency_estimator import LatencyEstimator
@@ -132,6 +133,22 @@ class SimulationEngine:
             scores.setdefault(str(row["question_id"]), {})[
                 ExpertTypeId(str(row["expert_type_id"]))
             ] = float(row["score"])
+        # Accuracy routing (D69): the profile and each question's cluster from the traces.
+        self._accuracy_router: AccuracyRouter | None = None
+        self._question_clusters: dict[str, int | None] = {}
+        self._type_of_model = {
+            v.ollama_model: t.expert_type_id
+            for t in self._catalogue.list_experts()
+            for v in t.variants
+        }
+        if scenario.routing.method == "accuracy":
+            profile = store.load_routing_profile()
+            if profile is None:
+                raise ValueError(
+                    f"routing.method accuracy needs {store.directory}/routing_profile.json"
+                )
+            self._accuracy_router = AccuracyRouter(profile)
+            self._question_clusters = store.load_question_clusters()
         self._arrivals = WorkloadGenerator(
             questions,
             scores,
@@ -318,18 +335,50 @@ class SimulationEngine:
         started_s = environment.now
         expert_end_s = started_s + self._deadline_s - self._reserve_s
         final_end_s = started_s + self._deadline_s
-        selected = self._selector.select_expert_types(arrival.scores)
+        scores = arrival.scores
+        ideal_models: list[str] = []
+        if self._accuracy_router is not None:  # Avengers-style routing (D69)
+            cluster = self._question_clusters.get(str(question.question_id))
+            ideal = self._accuracy_router.rank_models_for_cluster(cluster)
+            ideal_models = [r.ollama_model for r in ideal[: self._scenario.routing.team_size]]
+            available = {a.ollama_model for a in self._announcements}
+            ranked = [r for r in ideal if r.ollama_model in available]
+            selected = list(
+                dict.fromkeys(
+                    self._type_of_model.get(m, ExpertTypeId("general")) for m in ideal_models
+                )
+            )
+        else:
+            selected = self._selector.select_expert_types(arrival.scores)
         self._coordinator.record_demand(started_s, arrival.region_id, selected)
         try:
-            choices = self._host_selector.select_hosts(
-                selected_expert_type_ids=selected,
-                scores=arrival.scores,
-                announcements=self._announcements,
-                network_delays_s=self._delays_for(client),
-                avg_answer_tokens=self._avg_answer_tokens,
-                time_budget_s=expert_end_s - environment.now,
-                excluded_node_ids=tracker.list_penalised_node_ids(),
-            )
+            if self._accuracy_router is not None:
+                choices = self._host_selector.select_hosts_for_models(
+                    ranked_models=[r.ollama_model for r in ranked],
+                    team_size=self._scenario.routing.team_size,
+                    announcements=self._announcements,
+                    network_delays_s=self._delays_for(client),
+                    avg_answer_tokens=self._avg_answer_tokens,
+                    time_budget_s=expert_end_s - environment.now,
+                    excluded_node_ids=tracker.list_penalised_node_ids(),
+                )
+                accuracy = {r.ollama_model: r.accuracy for r in ranked}
+                scores = {}
+                for choice in choices:
+                    value = accuracy.get(choice.ollama_model, 0.0)
+                    scores[choice.expert_type_id] = max(
+                        scores.get(choice.expert_type_id, 0.0), value
+                    )
+            else:
+                choices = self._host_selector.select_hosts(
+                    selected_expert_type_ids=selected,
+                    scores=arrival.scores,
+                    announcements=self._announcements,
+                    network_delays_s=self._delays_for(client),
+                    avg_answer_tokens=self._avg_answer_tokens,
+                    time_budget_s=expert_end_s - environment.now,
+                    excluded_node_ids=tracker.list_penalised_node_ids(),
+                )
         except NoHostAvailableError:
             self.rows.append(
                 row
@@ -338,7 +387,10 @@ class SimulationEngine:
                 )
             )
             return
-        has_missing_type = not set(selected) <= {c.expert_type_id for c in choices}
+        if self._accuracy_router is not None:  # missing: an ideal model had no host in time
+            has_missing_type = not set(ideal_models) <= {c.ollama_model for c in choices}
+        else:
+            has_missing_type = not set(selected) <= {c.expert_type_id for c in choices}
         processes = [
             environment.process(self._call_with_retry(client, tracker, question, c, expert_end_s))
             for c in choices
@@ -358,9 +410,7 @@ class SimulationEngine:
             and not self._agreement.should_compare_embeddings(texts)
             and self._agreement.are_in_agreement(texts)
         )
-        decision = self._decider.decide(
-            [answer for answer, _ in results], arrival.scores, is_agreed
-        )
+        decision = self._decider.decide([answer for answer, _ in results], scores, is_agreed)
         record_of = {id(answer): record for answer, record in results}
         source = "none"
         if decision.should_call_combiner:
@@ -493,9 +543,14 @@ class SimulationEngine:
         host = self._peers[choice.node_id]
         one_way_s = self._one_way_s(client.profile.region_id, host.profile.region_id)
         yield environment.timeout(one_way_s)
-        team = frozenset(answer.expert_type_id for answer, _ in results)
         model = host.assignment.ollama_model if host.assignment else ""
-        recorded = self._replayer.find_combiner_answer(model, question.question_id, team)
+        if self._accuracy_router is not None:  # combiner traces are keyed by models (D69)
+            recorded = self._replayer.find_combiner_answer_for_models(
+                model, question.question_id, tuple(record.ollama_model for _, record in results)
+            )
+        else:
+            team = frozenset(answer.expert_type_id for answer, _ in results)
+            recorded = self._replayer.find_combiner_answer(model, question.question_id, team)
         if recorded is not None:
             compute_s, is_correct, source, tokens = (
                 recorded.compute_s,

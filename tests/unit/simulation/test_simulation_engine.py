@@ -102,3 +102,50 @@ def test_writes_results_and_metrics_per_seed(tmp_path: Path) -> None:
     run_directory = Path(metrics["run_directory"])
     assert (run_directory / "results.parquet").exists()
     assert (run_directory / "metrics.json").exists()
+
+
+async def test_accuracy_routing_uses_recorded_combiner_results_for_its_teams(
+    tmp_path: Path,
+) -> None:
+    """With combiner traces keyed by the routed teams (D69), outcomes are recorded, not assumed."""
+    from guthi.adapters.embedder.hashing_embedder import HashingEmbedder
+    from guthi.config.evaluation_settings import EvaluationSettings
+    from guthi.domain.models.identifiers import ExpertTypeId
+    from guthi.domain.models.trace_record import TraceRecord
+    from guthi.evaluation.routing_profile_builder import create_routing_profile, form_teams
+    from guthi.evaluation.trace_store import TraceStore
+
+    scenario_file = write_scenario(tmp_path, routing={"method": "accuracy", "team_size": 2})
+    scenario = load_scenario_settings(scenario_file)
+    store = TraceStore(scenario.traces_directory)
+    models = sorted(
+        {r.ollama_model for m in store.list_expert_models() for r in store.load_expert_records(m)}
+    )
+    profile = await create_routing_profile(
+        store, HashingEmbedder(), "hashing", models, EvaluationSettings(routing_cluster_count=4)
+    )
+    for question_id, team in form_teams(
+        profile, store.load_question_clusters(), team_size=2
+    ).items():
+        for combiner_model in ("qwen3:4b-instruct", "qwen2.5:7b"):
+            store.append_combiner_record(
+                TraceRecord(
+                    question_id=question_id,
+                    benchmark="b",
+                    expert_type_id=ExpertTypeId("combiner"),
+                    ollama_model=combiner_model,
+                    text="Answer: 1",
+                    is_correct=True,
+                    prompt_tokens=1,
+                    output_tokens=100,
+                    compute_s=1.0,
+                    combined_ollama_models=team,
+                )
+            )
+
+    engine = SimulationEngine(scenario)
+    engine.run()
+    metrics = engine.summarise()
+
+    assert metrics["questions_reached"] > 100
+    assert metrics["combiner_assumed_share"] < 0.2  # only when a team member was unreachable

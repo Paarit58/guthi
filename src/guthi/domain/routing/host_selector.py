@@ -19,6 +19,7 @@ class HostChoice:
     node_id: NodeId
     address: str
     estimated_latency_s: float
+    ollama_model: str = ""  # set when the host was chosen for a specific model
 
 
 class HostSelector:
@@ -106,6 +107,56 @@ class HostSelector:
             time_budget_s,
             excluded_node_ids,
         )
+
+    def select_hosts_for_models(
+        self,
+        ranked_models: Sequence[str],
+        team_size: int,
+        announcements: Sequence[ExpertAnnouncement],
+        network_delays_s: Mapping[NodeId, float],
+        avg_answer_tokens: Mapping[ExpertTypeId, int],
+        time_budget_s: float,
+        excluded_node_ids: Collection[NodeId],
+    ) -> list[HostChoice]:
+        """Accuracy routing: the fastest host for each model, best model first, until the team
+        has team_size members; a model with no host in budget is skipped for the next best.
+
+        Raises NoHostAvailableError when no ranked model can be reached at all.
+        """
+        choices: list[HostChoice] = []
+        for ollama_model in ranked_models:
+            if len(choices) >= team_size:
+                break
+            best: HostChoice | None = None
+            for announcement in announcements:
+                if announcement.ollama_model != ollama_model:
+                    continue
+                if announcement.node_id in excluded_node_ids:
+                    continue
+                answer_tokens = avg_answer_tokens.get(announcement.expert_type_id)
+                if answer_tokens is None:
+                    continue
+                estimate_s = self._latency_estimator.estimate_latency_s(
+                    network_delay_s=network_delays_s.get(announcement.node_id, 0.0),
+                    queue_length=announcement.queue_length,
+                    avg_answer_tokens=answer_tokens,
+                    tokens_per_s=announcement.tokens_per_s,
+                )
+                if estimate_s > time_budget_s:
+                    continue
+                if best is None or estimate_s < best.estimated_latency_s:
+                    best = HostChoice(
+                        expert_type_id=announcement.expert_type_id,
+                        node_id=announcement.node_id,
+                        address=announcement.address,
+                        estimated_latency_s=estimate_s,
+                        ollama_model=ollama_model,
+                    )
+            if best is not None:
+                choices.append(best)
+        if not choices:
+            raise NoHostAvailableError("no ranked model can answer within the time budget")
+        return choices
 
     def select_combiner_host(
         self,

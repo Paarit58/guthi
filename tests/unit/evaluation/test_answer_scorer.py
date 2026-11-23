@@ -45,3 +45,17 @@ def test_scores_options(text: str, correct: str, expected: bool) -> None:
 
 def test_a_bad_correct_answer_never_matches() -> None:
     assert not scorer.is_correct("Answer: 4", AnswerKind.NUMBER, "four")
+
+
+@pytest.mark.parametrize(
+    ("text", "correct", "expected"),
+    [
+        ("Answer: Yes", "Yes", True),
+        ("Answer: (C)", "(C)", True),
+        ("Answer: c", "(C)", True),
+        ("Answer: valid", "invalid", False),
+        ("Answer: False", "True", False),
+    ],
+)
+def test_scores_labels(text: str, correct: str, expected: bool) -> None:
+    assert scorer.is_correct(text, AnswerKind.LABEL, correct) is expected

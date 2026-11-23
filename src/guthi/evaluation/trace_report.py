@@ -8,9 +8,11 @@ from dataclasses import dataclass, field
 from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
 from guthi.domain.combining.answer_extractor import AnswerExtractor
 from guthi.domain.models.identifiers import ExpertTypeId, QuestionId
+from guthi.domain.models.routing_profile import RoutingProfile
 from guthi.domain.models.trace_record import TraceRecord
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.evaluation.benchmark_loader import BenchmarkQuestion
+from guthi.evaluation.routing_profile_builder import form_teams
 from guthi.evaluation.trace_store import TraceStore
 
 RATIO_CANDIDATES = [0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
@@ -167,7 +169,7 @@ def _score_team(
 
 
 def build_trace_report(
-    store: TraceStore, catalogue: ExpertCatalogue, selector: ExpertSelector
+    store: TraceStore, catalogue: ExpertCatalogue, selector: ExpertSelector, team_size: int = 2
 ) -> str:
     """Read every trace file and return the report as Markdown."""
     questions = store.load_questions()
@@ -176,7 +178,10 @@ def build_trace_report(
         scores.setdefault(str(row["question_id"]), {})[ExpertTypeId(str(row["expert_type_id"]))] = (
             float(row["score"])
         )
-    models = [v.ollama_model for t in catalogue.list_experts() for v in t.variants]
+    catalogue_models = [v.ollama_model for t in catalogue.list_experts() for v in t.variants]
+    traced = store.list_expert_models()
+    models = [m for m in catalogue_models if m in traced] or catalogue_models
+    models += [m for m in traced if m not in models]  # single-model baselines (D71)
     expert_records = {m: {r.question_id: r for r in store.load_expert_records(m)} for m in models}
     combiner_model = catalogue.list_combiners()[0].variants[0].ollama_model
     combiner_records = {
@@ -189,7 +194,89 @@ def build_trace_report(
     lines += _render_rules(checks, recommend_selection_rule(checks))
     teams = evaluate_teams(questions, scores, catalogue, expert_records, combiner_records, selector)
     lines += _render_teams(teams, combiner_model)
+    profile = store.load_routing_profile()
+    if profile is not None:
+        lines += _render_accuracy_routing(
+            questions,
+            store.load_question_clusters(),
+            profile,
+            team_size,
+            models,
+            expert_records,
+            store.load_combiner_records(combiner_model),
+            combiner_model,
+        )
     return "\n".join(lines) + "\n"
+
+
+def _render_accuracy_routing(
+    questions: Sequence[BenchmarkQuestion],
+    clusters: dict[str, int | None],
+    profile: RoutingProfile,
+    team_size: int,
+    models: list[str],
+    expert_records: dict[str, dict[QuestionId, TraceRecord]],
+    combiner_records: list[TraceRecord],
+    combiner_model: str,
+) -> list[str]:
+    """E1 with Avengers-style routing (D69): every single model vs the routed team."""
+    extractor = AnswerExtractor()
+    teams = form_teams(profile, clusters, team_size)
+    combined = {(r.question_id, tuple(r.combined_ollama_models)): r for r in combiner_records}
+    test = [q for q in questions if q.split == "test"]
+    sets = sorted({q.question_set for q in test})
+    lines = [
+        f"## E1 with accuracy routing ({len(profile.clusters)} clusters, team of {team_size})",
+        "",
+        f"Teams are the {team_size} most accurate models for each question's cluster (measured on "
+        f"the calibration questions); disagreeing teams use the real combiner ({combiner_model}).",
+        "",
+        "| | " + " | ".join(sets) + " | all |",
+        "| --- |" + " --- |" * (len(sets) + 1),
+    ]
+    for model in models:
+        cells = []
+        for question_set in [*sets, None]:
+            chosen = [q for q in test if question_set is None or q.question_set == question_set]
+            recorded = [
+                expert_records[model][q.question_id]
+                for q in chosen
+                if q.question_id in expert_records.get(model, {})
+            ]
+            cells.append(_percent(sum(r.is_correct for r in recorded), len(recorded)))
+        lines.append(f"| {model} (alone) | " + " | ".join(cells) + " |")
+    team_cells, bound_cells, assumed_total = [], [], 0
+    for question_set in [*sets, None]:
+        chosen = [q for q in test if question_set is None or q.question_set == question_set]
+        correct = upper = 0
+        for question in chosen:
+            team = teams.get(question.question_id, [])
+            answers = [
+                expert_records[m][question.question_id]
+                for m in team
+                if question.question_id in expert_records.get(m, {})
+            ]
+            upper += any(a.is_correct for a in answers)
+            values = [extractor.extract_value(a.text, question.answer_kind) for a in answers]
+            if len(answers) == 1 or (answers and None not in values and len(set(values)) == 1):
+                correct += answers[0].is_correct
+                continue
+            record = combined.get((question.question_id, tuple(a.ollama_model for a in answers)))
+            if record is not None:
+                correct += record.is_correct
+            elif answers:
+                correct += any(a.is_correct for a in answers)
+                assumed_total += question_set is None
+        team_cells.append(_percent(correct, len(chosen)))
+        bound_cells.append(_percent(upper, len(chosen)))
+    lines.append("| **Guthi team (routed + combiner)** | " + " | ".join(team_cells) + " |")
+    lines.append("| At least one team member right | " + " | ".join(bound_cells) + " |")
+    lines += [
+        "",
+        f"Combiner results assumed (not recorded): {assumed_total} of {len(test)} test questions.",
+        "",
+    ]
+    return lines
 
 
 def _render_accuracy(

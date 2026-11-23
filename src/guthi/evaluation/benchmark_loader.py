@@ -4,6 +4,10 @@
 - general (options): MMLU general subjects; calibration from validation and dev, test from test.
 - medical (options): calibration from MMLU medical validation and dev plus half of MedMCQA
   validation; test from MMLU medical test plus the other half of MedMCQA validation.
+- general, the "knowledge" area, also includes ARC-Challenge (science, 4 options): calibration
+  from its train and validation splits, test from its test split (decisions D70).
+- logic (labels or numbers): BIG-Bench Hard, 25 of its 27 tasks (dyck_languages and
+  word_sorting need free-form answers); it has only one split, divided in two by question id.
 
 MedMCQA publishes no answers for its test split, so its validation split is divided in two
 halves by question id (decisions D43). Samples use a fixed seed and never overlap.
@@ -36,6 +40,36 @@ MMLU_MEDICAL_SUBJECTS = frozenset(
         "virology",
     }
 )
+# BIG-Bench Hard tasks with a short exact answer (dyck_languages and word_sorting are left out).
+BBH_TASKS = (
+    "boolean_expressions",
+    "causal_judgement",
+    "date_understanding",
+    "disambiguation_qa",
+    "formal_fallacies",
+    "geometric_shapes",
+    "hyperbaton",
+    "logical_deduction_five_objects",
+    "logical_deduction_seven_objects",
+    "logical_deduction_three_objects",
+    "movie_recommendation",
+    "multistep_arithmetic_two",
+    "navigate",
+    "object_counting",
+    "penguins_in_a_table",
+    "reasoning_about_colored_objects",
+    "ruin_names",
+    "salient_translation_error_detection",
+    "snarks",
+    "sports_understanding",
+    "temporal_sequences",
+    "tracking_shuffled_objects_five_objects",
+    "tracking_shuffled_objects_seven_objects",
+    "tracking_shuffled_objects_three_objects",
+    "web_of_lies",
+)
+BBH_NUMBER_TASKS = frozenset({"multistep_arithmetic_two", "object_counting"})
+BBH_ANSWER_INSTRUCTION = "End with 'Answer: <your answer>', using the exact form of the options."
 # Mathematics is the math expert's job (GSM8K), so these are left out of the general set.
 MMLU_MATH_SUBJECTS = frozenset(
     {
@@ -54,13 +88,13 @@ class BenchmarkQuestion(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     question_id: QuestionId = Field(min_length=1)
-    benchmark: str  # gsm8k | mmlu | medmcqa
-    question_set: str  # gsm8k | general | medical
+    benchmark: str  # gsm8k | mmlu | medmcqa | arc | bbh
+    question_set: str  # gsm8k | general | medical | logic
     expert_type_id: ExpertTypeId  # the type this set targets
     split: Split
     text: str = Field(min_length=1)  # the user prompt, options included
     answer_kind: AnswerKind
-    correct_answer: str  # a number or a letter
+    correct_answer: str  # a number, a letter, or a label such as "Yes" or "(B)"
 
 
 class BenchmarkLoader:
@@ -72,7 +106,14 @@ class BenchmarkLoader:
 
     def load_questions(self) -> list[BenchmarkQuestion]:
         """Return every set's calibration and test sample."""
-        return [*self._load_gsm8k(), *self._load_general(), *self._load_medical()]
+        sets = self._settings.question_sets
+        loaders = {
+            "gsm8k": self._load_gsm8k,
+            "general": self._load_general,
+            "medical": self._load_medical,
+            "logic": self._load_logic,
+        }
+        return [question for name in sets for question in loaders[name]()]
 
     def _load_gsm8k(self) -> list[BenchmarkQuestion]:
         def convert(rows: list[dict[str, Any]], split_name: str) -> list[BenchmarkQuestion]:
@@ -102,7 +143,56 @@ class BenchmarkLoader:
             *self._load_mmlu("dev", "general", "general", is_general),
         ]
         test_pool = self._load_mmlu("test", "general", "general", is_general)
+        if self._settings.is_arc_included:
+            calibration_pool += [*self._load_arc("train"), *self._load_arc("validation")]
+            test_pool += self._load_arc("test")
         return self._sample("general", calibration_pool, test_pool)
+
+    def _load_arc(self, split_name: str) -> list[BenchmarkQuestion]:
+        """ARC-Challenge questions with exactly four options (labels A to D or 1 to 4)."""
+        questions = []
+        for row in self._fetch_rows("allenai/ai2_arc", "ARC-Challenge", split_name):
+            labels = [str(label) for label in row["choices"]["label"]]
+            if len(labels) != len(OPTION_LETTERS):
+                continue
+            letters = list(OPTION_LETTERS)
+            mapping = dict(zip(labels, letters, strict=True))
+            if str(row["answerKey"]) not in mapping:
+                continue
+            questions.append(
+                _make_question(
+                    "arc",
+                    f"{split_name}:{row['id']}",
+                    "general",
+                    "general",
+                    format_multiple_choice(row["question"], list(row["choices"]["text"])),
+                    AnswerKind.OPTION,
+                    mapping[str(row["answerKey"])],
+                )
+            )
+        return questions
+
+    def _load_logic(self) -> list[BenchmarkQuestion]:
+        """BIG-Bench Hard: numbers for the two arithmetic tasks, labels for the rest."""
+        pool = []
+        for task in BBH_TASKS:
+            for index, row in enumerate(self._fetch_rows("lukaemon/bbh", task, "test")):
+                target = str(row["target"]).strip()
+                kind = AnswerKind.NUMBER if task in BBH_NUMBER_TASKS else AnswerKind.LABEL
+                pool.append(
+                    _make_question(
+                        "bbh",
+                        f"{task}:{index}",
+                        "logic",
+                        "general",
+                        f"{str(row['input']).strip()}\n\n{BBH_ANSWER_INSTRUCTION}",
+                        kind,
+                        target,
+                    )
+                )
+        calibration_pool = [q for q in pool if _is_first_half(q.question_id)]
+        test_pool = [q for q in pool if not _is_first_half(q.question_id)]
+        return self._sample("logic", calibration_pool, test_pool)
 
     def _load_medical(self) -> list[BenchmarkQuestion]:
         def is_medical(subject: str) -> bool:

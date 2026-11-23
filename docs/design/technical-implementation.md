@@ -528,6 +528,12 @@ The rules live in `domain/routing/`; the reasons are in the logic doc (Life of a
 5. **Missing type**: if no host of a selected type fits the budget anywhere, drop that type. If fewer than 2 types remain, add the next best-scoring type that has a host in budget (general first). If none can be reached, return `timeout` with the text "No expert available right now".
 6. **Retry**: if a call fails (for example the host just left and its announcement has not expired yet), ask the next-best host of the same type once, if one can still answer in the remaining time. The same applies to the combiner. See `docs/decisions.md` D31.
 
+**Accuracy routing (Avengers-style, `routing.method: accuracy`).** Instead of steps 1 and 2,
+the question goes to its nearest topic cluster and the client asks hosts running the
+`team_size` most accurate models for that cluster, measured on the calibration traces
+(`catalogue/routing/profile.json`, built by `guthi evaluate traces` and copied there by
+`guthi skills build`). See `docs/decisions.md` D69 to D71 and `docs/plan-avengers-adoption.md`.
+
 ## Combining on the client
 
 The rules live in `domain/combining/`; the reasons and the exact combiner prompt are in the logic doc (Combining).

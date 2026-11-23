@@ -65,3 +65,34 @@ def test_finds_nothing_when_expected_kind_is_absent() -> None:
 
 def test_compares_numbers_as_decimals() -> None:
     assert extractor.extract_value("Answer: 162.00") == extractor.extract_value("Answer: 162")
+
+
+def label(value: str) -> ExtractedValue:
+    return ExtractedValue(kind=AnswerKind.LABEL, label=value)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("The statement holds.\nAnswer: Yes", label("yes")),
+        ("Answer: **True**", label("true")),
+        ("Answer: invalid, because the premise fails", label("invalid")),
+        ("Answer: (F)", label("f")),
+        ("Answer: (k) the shape", label("k")),
+        ("so the answer is No.", label("no")),
+    ],
+)
+def test_reads_a_short_label_when_label_expected(text: str, expected: ExtractedValue) -> None:
+    assert extractor.extract_value(text, AnswerKind.LABEL) == expected
+
+
+def test_finds_no_label_without_a_marker() -> None:
+    assert extractor.extract_value("I think it is probably yes", AnswerKind.LABEL) is None
+
+
+def test_normalises_a_reference_label_the_same_way() -> None:
+    from guthi.domain.combining.answer_extractor import normalise_label
+
+    assert normalise_label("(B)") == "b"
+    assert normalise_label("Valid") == "valid"
+    assert normalise_label(" True. ") == "true"

@@ -1,14 +1,24 @@
 # Benchmark sampling and trace collection (guthi evaluate traces / report).
+# First Avengers-style run (docs/plan-avengers-adoption.md): one night, about 12 to 13 hours.
 seed: 2026
+question_sets: [gsm8k, general, medical, logic]   # math, knowledge, medical, logic (BIG-Bench Hard)
+is_arc_included: true                  # ARC-Challenge joins the knowledge (general) set
 calibration_per_set: 100
-test_per_set: 300
-catalogue_file: catalogue/experts.yaml
+test_per_set: 150
+catalogue_file: catalogue/experts_pool.yaml   # the 6-model pool (D71)
+trace_models: []                       # empty: every expert model in the pool catalogue
+baseline_models: [qwen3:14b]           # single big model, test questions only (D71)
 traces_directory: data/traces
 reports_directory: data/reports
 ollama_url: http://127.0.0.1:11434
 embedder_kind: sentence_transformer
 safety_cap_tokens: 1024
-combiner_splits: [test, calibration]   # test first if short of time
-selection_rule: ratio                  # the rule used to form combiner sets
+routing_method: accuracy               # Avengers-style routing (D69)
+routing_cluster_count: 20
+routing_smoothing_questions: 5
+routing_unfamiliar_below_similarity: 0.2
+team_size: 2
+combiner_splits: [test]                # the combiner on the routed test teams only
+selection_rule: ratio                  # used only by similarity routing
 selection_ratio: 0.8
 selection_gap: 0.05

@@ -2,12 +2,13 @@
 
 from decimal import Decimal, InvalidOperation
 
-from guthi.domain.combining.answer_extractor import AnswerExtractor, AnswerKind
+from guthi.domain.combining.answer_extractor import AnswerExtractor, AnswerKind, normalise_label
 
 
 class AnswerScorer:
     """Number: the value after a marker, else the last number, compared as a decimal.
-    Option: the letter after 'Answer:', else the last standalone A to D."""
+    Option: the letter after 'Answer:', else the last standalone A to D.
+    Label: the first word (or parenthesised letter) after 'Answer:', normalised."""
 
     def __init__(self, extractor: AnswerExtractor | None = None) -> None:
         self._extractor = extractor or AnswerExtractor()
@@ -19,6 +20,8 @@ class AnswerScorer:
             return False
         if answer_kind is AnswerKind.OPTION:
             return value.option == correct_answer.strip().upper()
+        if answer_kind is AnswerKind.LABEL:
+            return value.label == normalise_label(correct_answer)
         try:
             return value.number == Decimal(correct_answer.replace(",", "").strip())
         except InvalidOperation:

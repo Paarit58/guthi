@@ -13,11 +13,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+from guthi.domain.models.routing_profile import RoutingProfile
 from guthi.domain.models.trace_record import TraceRecord
 from guthi.evaluation.benchmark_loader import BenchmarkQuestion
 
 QUESTIONS_FILE = "questions.jsonl"
 MATCHING_FILE = "matching_scores.jsonl"
+ROUTING_PROFILE_FILE = "routing_profile.json"  # accuracy routing (D69)
+QUESTION_CLUSTERS_FILE = "question_clusters.jsonl"  # each question's nearest cluster
 
 
 def build_model_file_name(ollama_model: str) -> str:
@@ -50,6 +53,15 @@ class TraceStore:
             TraceRecord.model_validate(r) for r in self._read_lines(self._expert_file(ollama_model))
         ]
 
+    def list_expert_models(self) -> list[str]:
+        """Every model with expert traces (catalogue models and single-model baselines)."""
+        models = []
+        for path in sorted((self.directory / "experts").glob("*.jsonl")):
+            rows = self._read_lines(path)
+            if rows:
+                models.append(str(rows[0]["ollama_model"]))
+        return models
+
     def append_combiner_record(self, record: TraceRecord) -> None:
         self._append_line(self._combiner_file(record.ollama_model), record.model_dump(mode="json"))
 
@@ -64,6 +76,26 @@ class TraceStore:
 
     def load_matching_scores(self) -> list[dict[str, Any]]:
         return self._read_lines(self.directory / MATCHING_FILE)
+
+    def save_routing_profile(self, profile: RoutingProfile) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        (self.directory / ROUTING_PROFILE_FILE).write_text(
+            profile.model_dump_json(indent=1), "utf-8"
+        )
+
+    def load_routing_profile(self) -> RoutingProfile | None:
+        path = self.directory / ROUTING_PROFILE_FILE
+        return (
+            RoutingProfile.model_validate_json(path.read_text("utf-8")) if path.exists() else None
+        )
+
+    def save_question_clusters(self, clusters: dict[str, int | None]) -> None:
+        rows = [{"question_id": q, "cluster": c} for q, c in clusters.items()]
+        self._write_lines(self.directory / QUESTION_CLUSTERS_FILE, rows)
+
+    def load_question_clusters(self) -> dict[str, int | None]:
+        rows = self._read_lines(self.directory / QUESTION_CLUSTERS_FILE)
+        return {str(r["question_id"]): r["cluster"] for r in rows}
 
     def export_parquet(self) -> list[Path]:
         """Write a Parquet file next to every JSON lines file (needs the sim extra)."""

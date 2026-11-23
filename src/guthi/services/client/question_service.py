@@ -13,7 +13,9 @@ from guthi.domain.combining.combine_decision import NO_EXPERT_TEXT, CombineDecid
 from guthi.domain.combining.combiner_prompt import build_combiner_prompt
 from guthi.domain.errors import GuthiError, NoHostAvailableError
 from guthi.domain.models.answer import AnswerMethod, ExpertAnswer, FinalAnswer
+from guthi.domain.models.expert_announcement import ExpertAnnouncement
 from guthi.domain.models.identifiers import ExpertTypeId, NodeId, QuestionId
+from guthi.domain.routing.accuracy_router import AccuracyRouter
 from guthi.domain.routing.expert_matcher import ExpertMatcher
 from guthi.domain.routing.expert_selector import ExpertSelector
 from guthi.domain.routing.host_selector import HostChoice, HostSelector
@@ -51,7 +53,12 @@ class QuestionService:
         default_deadline_s: float,
         combiner_reserve_s: float,
         demand_recorder: DemandRecorder | None = None,
+        accuracy_router: AccuracyRouter | None = None,
+        team_size: int = 2,
     ) -> None:
+        # Accuracy routing (D69): when set, the team is the most accurate reachable models.
+        self._accuracy_router = accuracy_router
+        self._team_size = team_size
         self._demand_recorder = demand_recorder
         self._catalogue = catalogue
         self._expert_vectors = dict(expert_vectors)
@@ -81,20 +88,28 @@ class QuestionService:
         final_end_s = started_s + deadline_s
 
         question_vector = (await self._embedder.embed([text]))[0]
-        scores = self._matcher.score_expert_types(question_vector, self._expert_vectors)
-        selected = self._selector.select_expert_types(scores)
-        if self._demand_recorder is not None:
-            self._demand_recorder.record_question(selected)
+        announcements = self._registry_cache.list_announcements()
         try:
-            choices = self._host_selector.select_hosts(
-                selected_expert_type_ids=selected,
-                scores=scores,
-                announcements=self._registry_cache.list_announcements(),
-                network_delays_s=self._latency_tracker.get_delays_s(),
-                avg_answer_tokens=self._avg_answer_tokens,
-                time_budget_s=expert_end_s - self._clock.now_s(),
-                excluded_node_ids=self._latency_tracker.list_penalised_node_ids(),
-            )
+            if self._accuracy_router is not None:
+                choices, scores = self._choose_by_accuracy(
+                    question_vector, announcements, expert_end_s
+                )
+                if self._demand_recorder is not None:
+                    self._demand_recorder.record_question([c.expert_type_id for c in choices])
+            else:
+                scores = self._matcher.score_expert_types(question_vector, self._expert_vectors)
+                selected = self._selector.select_expert_types(scores)
+                if self._demand_recorder is not None:
+                    self._demand_recorder.record_question(selected)
+                choices = self._host_selector.select_hosts(
+                    selected_expert_type_ids=selected,
+                    scores=scores,
+                    announcements=announcements,
+                    network_delays_s=self._latency_tracker.get_delays_s(),
+                    avg_answer_tokens=self._avg_answer_tokens,
+                    time_budget_s=expert_end_s - self._clock.now_s(),
+                    excluded_node_ids=self._latency_tracker.list_penalised_node_ids(),
+                )
         except NoHostAvailableError:
             return self._finish(
                 question_id, NO_EXPERT_TEXT, AnswerMethod.TIMEOUT, [], [], started_s
@@ -122,6 +137,33 @@ class QuestionService:
         return self._finish(
             question_id, combined.text, AnswerMethod.COMBINED, asked, answered, started_s
         )
+
+    def _choose_by_accuracy(
+        self,
+        question_vector: list[float],
+        announcements: list[ExpertAnnouncement],
+        expert_end_s: float,
+    ) -> tuple[list[HostChoice], dict[ExpertTypeId, float]]:
+        """The most accurate reachable models for the question's cluster, and a score per
+        expert type (its best chosen model's accuracy) for picking the best-matching answer."""
+        assert self._accuracy_router is not None
+        available = {a.ollama_model for a in announcements}
+        ranked = self._accuracy_router.rank_models(question_vector, available)
+        choices = self._host_selector.select_hosts_for_models(
+            ranked_models=[r.ollama_model for r in ranked],
+            team_size=self._team_size,
+            announcements=announcements,
+            network_delays_s=self._latency_tracker.get_delays_s(),
+            avg_answer_tokens=self._avg_answer_tokens,
+            time_budget_s=expert_end_s - self._clock.now_s(),
+            excluded_node_ids=self._latency_tracker.list_penalised_node_ids(),
+        )
+        accuracy = {r.ollama_model: r.accuracy for r in ranked}
+        scores: dict[ExpertTypeId, float] = {}
+        for choice in choices:
+            value = accuracy.get(choice.ollama_model, 0.0)
+            scores[choice.expert_type_id] = max(scores.get(choice.expert_type_id, 0.0), value)
+        return choices, scores
 
     async def _ask_experts(
         self, question_id: QuestionId, text: str, choices: list[HostChoice], end_s: float

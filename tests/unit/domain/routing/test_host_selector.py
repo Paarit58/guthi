@@ -194,3 +194,41 @@ def test_adds_no_replacement_when_one_type_is_enough() -> None:
     )
 
     assert [c.expert_type_id for c in choices] == ["math"]
+
+
+def test_picks_hosts_for_ranked_models_and_skips_unreachable_ones() -> None:
+    selector = HostSelector(LatencyEstimator())
+    announcements = [
+        make_announcement("a", "general").model_copy(update={"ollama_model": "qwen3:4b"}),
+        make_announcement("b", "math", queue_length=10).model_copy(
+            update={"ollama_model": "qwen2-math"}
+        ),
+        make_announcement("c", "medical").model_copy(update={"ollama_model": "medgemma"}),
+    ]
+
+    choices = selector.select_hosts_for_models(
+        ranked_models=["qwen2-math", "qwen3:4b", "medgemma"],
+        team_size=2,
+        announcements=announcements,
+        network_delays_s={},
+        avg_answer_tokens=ANSWER_TOKENS,
+        time_budget_s=14.0,
+        excluded_node_ids=set(),
+    )
+
+    # qwen2-math's only host is too busy (11 x 5 s), so the next best models are taken.
+    assert [(c.ollama_model, c.node_id) for c in choices] == [("qwen3:4b", "a"), ("medgemma", "c")]
+    assert choices[0].expert_type_id == "general"
+
+
+def test_raises_when_no_ranked_model_is_reachable() -> None:
+    with pytest.raises(NoHostAvailableError):
+        HostSelector(LatencyEstimator()).select_hosts_for_models(
+            ranked_models=["absent"],
+            team_size=2,
+            announcements=[],
+            network_delays_s={},
+            avg_answer_tokens=ANSWER_TOKENS,
+            time_budget_s=14.0,
+            excluded_node_ids=set(),
+        )

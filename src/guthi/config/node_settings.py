@@ -65,6 +65,10 @@ class RoutingSettings(BaseModel):
     selection_gap: float = Field(default=0.05, ge=0)  # keep scores >= best - gap
     agreement_similarity: float = Field(default=0.9, gt=0, le=1)  # skip combiner above this
     penalty_box_s: float = Field(default=30, ge=0)  # skip a host this long after a failure
+    # similarity: match expert types by example questions; accuracy: Avengers-style routing to
+    # the most accurate models for the question's topic cluster (needs a routing profile, D69).
+    method: Literal["similarity", "accuracy"] = "similarity"
+    team_size: int = Field(default=2, ge=1)  # accuracy routing: models asked per question
 
     @model_validator(mode="after")
     def _check_combiner_reserve_fits_deadline(self) -> Self:

@@ -30,6 +30,60 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
 
+### D69. Avengers-style accuracy routing — applied (2026-11-23)
+- **What:** a new routing method next to the existing one (`routing.method: similarity |
+  accuracy`). Calibration questions are embedded (MiniLM) and grouped by spherical k-means
+  (20 clusters, seeded, k-means++ start). Each model's accuracy per cluster comes from the
+  traces, smoothed toward its overall accuracy as if 5 extra questions were answered at
+  that rate. A new question goes to its nearest cluster; the client asks hosts running the
+  `team_size` (2) most accurate models for it, skipping a model with no host in time for the
+  next best. A question less similar than 0.2 to every centre is "unfamiliar" and uses the
+  models' overall accuracy. The combiner merges the answers as before.
+- **Why:** prior work shows routing by *measured* accuracy works (The Avengers, AAAI-26:
+  ten 7 to 8B models beat GPT-4.1 on 10 of 15 datasets); our similarity routing picks by
+  topic only, and the pilot showed that is not enough. It needs no training and uses the
+  embeddings and calibration traces we already have (docs/plan-avengers-adoption.md).
+- **Choices:** k-means in numpy (no new dependency); smoothing so a cluster with few
+  questions is not over-trusted; combiner traces are keyed by the exact *models* combined
+  (`combined_ollama_models`), so the trace report, the simulator and the recorded combiner
+  results all use the same teams (this fixes the combiner mismatch found in the pilot
+  simulation). The live node reads `catalogue/routing/profile.json` and falls back to
+  similarity routing (with a warning) when it is missing.
+- **Where:** `domain/models/routing_profile.py`, `domain/routing/accuracy_router.py`,
+  `domain/routing/host_selector.py` (`select_hosts_for_models`),
+  `evaluation/routing_profile_builder.py`, `services/client/question_service.py`,
+  `simulation/simulation_engine.py`, `evaluation/trace_report.py`.
+
+### D70. Two more benchmark areas: ARC (knowledge) and BIG-Bench Hard (logic) — applied (2026-11-23)
+- **What:** ARC-Challenge joins the knowledge ("general") set: calibration from its train and
+  validation splits, test from its test split; only questions with exactly four options.
+  A new "logic" set from BIG-Bench Hard (`lukaemon/bbh`), 25 of its 27 tasks
+  (`dyck_languages` and `word_sorting` need free-form answers). BBH has one split, so it is
+  divided in two by question id. Its questions end with "End with 'Answer: <your answer>',
+  using the exact form of the options."
+- **New answer kind `label`:** a short exact answer (yes/no, true/false, valid/invalid, or an
+  option letter up to (R)) read after "Answer:" and normalised ("(B)" → "b",
+  "**Yes**" → "yes"); the two arithmetic BBH tasks keep the number kind.
+- **Why:** the Avengers' results span five areas; with three our clusters and accuracy map
+  would only cover math, knowledge and medicine. Code is left for later (it needs the
+  generated code to be run to check it).
+- **Where:** `evaluation/benchmark_loader.py`, `domain/combining/answer_extractor.py`,
+  `evaluation/answer_scorer.py`.
+
+### D71. The model pool, single-model baselines and the one-night setup — applied (2026-11-23)
+- **What:** `catalogue/experts_pool.yaml` lists the 6-model pool (qwen3:1.7b,
+  qwen3:4b-instruct, qwen2.5:7b, llama3.1:8b as general variants; qwen2-math:1.5b; medgemma:4b)
+  and the combiners; the main `catalogue/experts.yaml` is unchanged, so emulation behaves as
+  before. `configs/evaluation.yaml` now runs 4 areas × (100 calibration + 150 test),
+  accuracy routing, team of 2, and `baseline_models: [qwen3:14b]`, traced on the **test**
+  questions only (it is never routed, so it needs no calibration). A model outside the
+  catalogue answers with the general expert's prompt.
+- **Why:** fits one night (about 12 to 13 hours; docs/plan-avengers-adoption.md); the medium
+  models are listed as general variants only so placement can put them on hosts; routing
+  itself ignores types.
+- **Data:** the earlier 1,200-question sample (3 areas) was moved to
+  `data/traces_old_sample_2026-11-18/`, so the new run samples the 4 areas afresh.
+
 ### D61. `medgemma:4b` instead of `medgemma1.5:4b`; its reasoning markers are removed — applied (2026-11-22)
 - **What:** the medical expert is now `medgemma:4b` (MedGemma 1, same 3.3 GB size). The
   Ollama adapter also removes anything up to `<unused95>`, MedGemma 1.5's end-of-reasoning

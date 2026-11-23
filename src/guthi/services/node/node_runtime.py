@@ -42,6 +42,7 @@ from guthi.domain.errors import GuthiError
 from guthi.domain.models.identifiers import ExpertTypeId, NodeId, RegionId
 from guthi.domain.models.node_profile import NodeProfile, Role
 from guthi.domain.models.placement_plan import Assignment
+from guthi.domain.models.routing_profile import RoutingProfile
 from guthi.domain.placement.fit_checker import FitChecker
 from guthi.domain.placement.missing_type_finder import MissingTypeFinder
 from guthi.domain.placement.placement_policy import PlacementPolicy
@@ -59,6 +60,7 @@ from guthi.domain.registry_keys import (
     SKILLS_REFRESH_S,
     STATS_REFRESH_S,
 )
+from guthi.domain.routing.accuracy_router import AccuracyRouter
 from guthi.domain.routing.expert_matcher import ExpertMatcher
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.domain.routing.host_selector import HostSelector
@@ -375,7 +377,22 @@ class NodeRuntime:
             default_deadline_s=routing.deadline_s,
             combiner_reserve_s=routing.combiner_reserve_s,
             demand_recorder=self._demand_recorder,
+            accuracy_router=self._load_accuracy_router(),
+            team_size=routing.team_size,
         )
+
+    def _load_accuracy_router(self) -> AccuracyRouter | None:
+        """With routing.method accuracy, the router from catalogue/routing/profile.json (D69).
+
+        Without a profile the node falls back to similarity routing and says so.
+        """
+        if self._settings.routing.method != "accuracy":
+            return None
+        profile_file = self._catalogue_file.parent / "routing" / "profile.json"
+        if not profile_file.exists():
+            logger.warning("node.routing.fallback", reason=f"no {profile_file}; using similarity")
+            return None
+        return AccuracyRouter(RoutingProfile.model_validate_json(profile_file.read_text("utf-8")))
 
     def _create_policy(
         self, catalogue: ExpertCatalogue, fit_checker: FitChecker

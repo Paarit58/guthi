@@ -65,3 +65,28 @@ def test_parses_gsm8k_answers_and_formats_options() -> None:
     assert format_multiple_choice("Which?", ["red", "green", "blue", "grey"]) == (
         "Which?\nA. red\nB. green\nC. blue\nD. grey"
     )
+
+
+def test_adds_arc_and_big_bench_hard_when_configured() -> None:
+    from tests.unit.evaluation.fake_benchmarks import fetch_fake_rows_with_new_sets
+
+    settings = EvaluationSettings(
+        calibration_per_set=5,
+        test_per_set=8,
+        question_sets=["general", "logic"],
+        is_arc_included=True,
+    )
+    questions = BenchmarkLoader(settings, fetch_fake_rows_with_new_sets).load_questions()
+
+    general = [q for q in questions if q.question_set == "general"]
+    arc = [q for q in general if q.benchmark == "arc"]
+    assert all(q.correct_answer in "ABCD" for q in arc)
+    assert not any(q.text.startswith("five options") for q in arc)  # 5 options are skipped
+    logic = [q for q in questions if q.question_set == "logic"]
+    assert {q.split for q in logic} == {"calibration", "test"}
+    kinds = {(q.question_id, q.answer_kind) for q in logic}
+    assert all(k in (AnswerKind.NUMBER, AnswerKind.LABEL) for _, k in kinds)
+    assert all("End with 'Answer:" in q.text for q in logic)
+    assert not {q.question_id for q in logic if q.split == "calibration"} & {
+        q.question_id for q in logic if q.split == "test"
+    }

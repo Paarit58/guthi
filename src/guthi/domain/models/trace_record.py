@@ -20,3 +20,5 @@ class TraceRecord(BaseModel):
     output_tokens: int = Field(ge=0)
     compute_s: float = Field(ge=0)
     combined_expert_type_ids: list[ExpertTypeId] = Field(default_factory=list)  # combiner only
+    # Combiner only, accuracy routing (D69): the exact models whose answers were combined.
+    combined_ollama_models: list[str] = Field(default_factory=list)
