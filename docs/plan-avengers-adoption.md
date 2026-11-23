@@ -1,7 +1,7 @@
 # Plan: adopting Avengers-style routing (draft, 2026-11-23)
 
-Part of `docs/thesis-plan.md` (Part 1). Status: **proposed, waiting for go-ahead**; nothing
-below has been run or changed yet.
+Part of `docs/thesis-plan.md` (Part 1). Status: **Phase A decided (12-hour setup); Phase B next.** Nothing has been run or
+changed in the code yet.
 
 ## The idea in brief
 
@@ -33,35 +33,57 @@ Qwen2.5-Coder-7B-Instruct, DeepSeek-R1-Distill-Qwen-7B, Llama-3.1-8B-Instruct,
 cogito-v1-preview-llama-8B and Fin-R1. We copy the **method**, not the exact list: their
 models assume a server with every model loaded and no deadline.
 
-## Phase A: decide the setup (no running)
+## Phase A: the setup (decided 2026-11-23: one night, about 12 hours)
 
-### Model pool: 9 candidates in two tiers
+Checked on the target machine: Apple M5, 24 GB, 722 GB free disk; every model below exists
+in the Ollama library and both new benchmarks exist on Hugging Face (`allenai/ai2_arc`,
+`lukaemon/bbh`). The full 9-model, 1,200-question setup would take about 20 to 22 hours
+(two nights), so the first run is trimmed to fit one night.
 
-| Tier | Models | Fits |
-| --- | --- | --- |
-| Small (1.5 to 4B) | `qwen3:1.7b`, `qwen3:4b-instruct`, `qwen2-math:1.5b`, `qwen2.5-coder:3b`, `medgemma:4b` | any laptop (3 GB+) |
-| Medium (7 to 8B) | `qwen2.5:7b`, `qwen2.5-coder:7b`, `llama3.1:8b` | stronger laptops (8 GB+) |
-| Big baseline only | `qwen3:14b` | the target to beat; never placed in the swarm |
+### Model pool: 6 candidates in two tiers, plus the baseline
+
+| Tier | Models | Why | Fits |
+| --- | --- | --- | --- |
+| Small (1.5 to 4B) | `qwen3:1.7b`, `qwen3:4b-instruct`, `qwen2-math:1.5b`, `medgemma:4b` | one strong general model, the specialists, and the small single-model baseline | any laptop (3 GB+) |
+| Medium (7 to 8B) | `qwen2.5:7b`, `llama3.1:8b` | two different model families, as in the Avengers' mix | stronger laptops (8 GB+) |
+| Big baseline only | `qwen3:14b`, on the **test questions only** | the target to beat; not routed (so no calibration needed) and never placed in the swarm | — |
 
 - Combiner: `qwen3:4b-instruct` (small tier) or `qwen2.5:7b` (medium tier).
+- **Left out of the first run:** `qwen2.5-coder:3b`, `qwen2.5-coder:7b` (no code area yet)
+  and `qwen2.5-coder:1.5b` (weak in the pilot: 40 / 55 / 60%). Traces are resumable, so
+  they can be added on a later night without redoing anything.
 - Avoid reasoning models (e.g. DeepSeek-R1-Distill): they think at length and miss the
   deadline, as `qwen3:4b` and MedGemma 1.5 did (decisions D59, D61).
 - As in the paper, the calibration traces pick the final team: a model that is never best in
   any cluster is dropped.
 
-### Questions: 4 areas now, code later
+### Questions: 1,000 in 4 areas (code later)
 
 | Area | Benchmarks | Calibration | Test |
 | --- | --- | --- | --- |
-| Math | GSM8K | 100 | 200 |
-| Knowledge | MMLU general subjects + ARC | 100 | 200 |
-| Medical | MedMCQA + MMLU medical subjects | 100 | 200 |
-| Logic / reasoning | BIG-Bench Hard (short exact answers) | 100 | 200 |
+| Math | GSM8K | 100 | 150 |
+| Knowledge | MMLU general subjects + ARC | 100 | 150 |
+| Medical | MedMCQA + MMLU medical subjects | 100 | 150 |
+| Logic / reasoning | BIG-Bench Hard (short exact answers) | 100 | 150 |
 | Code (later) | MBPP or HumanEval (answers checked by running the code) | — | — |
 
-About 1,200 questions for 4 areas (1,500 with code). Sizes are settings in
-`configs/evaluation.yaml`. Clusters: about 20 (rule of thumb: at least 10 to 20 calibration
-questions per cluster).
+- Settings: `calibration_per_set: 100`, `test_per_set: 150` in `configs/evaluation.yaml`.
+- Clusters: about 20, so about 20 calibration questions per cluster (rule of thumb: at least
+  10 to 20).
+- Uncertainty: about ±8 points per area and ±4 overall at 150 test questions per area:
+  enough to show an 8 to 10 point difference, not a 2 to 3 point one.
+
+### Time budget
+
+| Part | About |
+| --- | --- |
+| 4 small models × 1,000 questions | 4 h |
+| 2 medium models × 1,000 questions | 5 h |
+| `qwen3:14b` × 600 test questions | 2.5 h |
+| Combiner runs on disagreeing teams | 1 h |
+| **Total** | **12 to 13 h, one night** |
+
+New downloads: `qwen2.5:7b`, `llama3.1:8b`, `qwen3:14b` (about 19 GB).
 
 ## Phase B: code changes (about 1 to 2 days)
 
@@ -75,16 +97,16 @@ questions per cluster).
    mismatch: the combiner is recorded on the teams this router actually forms).
 6. Tests, and a `docs/decisions.md` entry for each change.
 
-## Phase C: overnight traces (about 14 to 16 hours, resumable)
+## Phase C: overnight traces (about 12 to 13 hours, resumable)
 
-All questions × the 9 pool models, plus the `qwen3:14b` baseline and the combiner runs on
-disagreeing teams. Can span two nights. The 90 pilot answers can be reused (same question
-ids) where the questions are kept.
+1,000 questions × the 6 pool models, `qwen3:14b` on the 600 test questions, and the combiner
+runs on disagreeing teams. Start in the evening; results by morning. The pilot answers can be
+reused where the same questions are kept (same question ids).
 
 ## Phase D: results (about 1 day)
 
 1. **Centralised (traces):** Avengers-style team vs best small model vs best medium model vs
-   `qwen3:14b`, per area, with about ±7 points uncertainty at 200 test questions per area.
+   `qwen3:14b`, per area, with about ±8 points uncertainty at 150 test questions per area.
 2. **Peer-to-peer:** simulator sweeps (churn 0 to 40%, deadline 10 to 30 s, network delay
    ×1 and ×3, 50 to 500 peers, placement policies) and validation against a light emulation.
 3. Update `docs/thesis-plan.md` with the findings.
@@ -95,8 +117,9 @@ ids) where the questions are kept.
 model that adds the most expected accuracy for its region's questions (the `CoveragePolicy`
 hook), and compare it with gap filling and random placement at scale.
 
-## Decisions needed from Paarit
+## Status
 
-1. The model pool above, or changes to it.
-2. The question areas and sizes (code now or later).
-3. Go-ahead for Phase B. No models, traces or emulations are run without asking.
+- Phase A decided (2026-11-23): the 12-hour setup above.
+- Next: Phase B (code changes). No models, traces or emulations are run without asking.
+- Later nights: add the coder models and the code area; optionally raise test questions to
+  200 per area for tighter results.
