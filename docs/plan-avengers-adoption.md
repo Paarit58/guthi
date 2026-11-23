@@ -44,8 +44,8 @@ in the Ollama library and both new benchmarks exist on Hugging Face (`allenai/ai
 | Tier | Models | Why | Fits |
 | --- | --- | --- | --- |
 | Small (1.5 to 4B) | `qwen3:1.7b`, `qwen3:4b-instruct`, `qwen2-math:1.5b`, `medgemma:4b` | one strong general model, the specialists, and the small single-model baseline | any laptop (3 GB+) |
-| Medium (7 to 8B) | `qwen2.5:7b`, `llama3.1:8b` | two different model families, as in the Avengers' mix | stronger laptops (8 GB+) |
-| Big baseline only | `qwen3:14b`, on the **test questions only** | the target to beat; not routed (so no calibration needed) and never placed in the swarm | — |
+| Medium (7 to 8B) | `qwen2.5:7b` (first night); `llama3.1:8b` on a later night | a second model family, as in the Avengers' mix | stronger laptops (8 GB+) |
+| Big baseline only | `qwen3:14b`, on the first **100 test questions per area** | the target to beat; not routed (so no calibration needed) and never placed in the swarm | — |
 
 - Combiner: `qwen3:4b-instruct` (small tier) or `qwen2.5:7b` (medium tier).
 - **Left out of the first run:** `qwen2.5-coder:3b`, `qwen2.5-coder:7b` (no code area yet)
@@ -96,11 +96,25 @@ New downloads: `qwen2.5:7b`, `llama3.1:8b`, `qwen3:14b` (about 19 GB).
    mismatch: the combiner is recorded on the teams this router actually forms).
 6. Tests, and a `docs/decisions.md` entry for each change.
 
-## Phase C: overnight traces (about 12 to 13 hours, resumable)
+## Phase C: overnight traces, in 4 batches (about 12 hours, resumable)
 
-1,000 questions × the 6 pool models, `qwen3:14b` on the 600 test questions, and the combiner
-runs on disagreeing teams. Start in the evening; results by morning. The pilot answers can be
-reused where the same questions are kept (same question ids).
+Measured on the target Mac (pilot speeds; the 7B and 14B speeds are estimated from model
+size, ±25%): the original plan (6 models, 14B on 600 questions) would take about 17.4 h.
+To fit one night: `llama3.1:8b` waits for a later night, and the 14B answers the first
+100 test questions per area (400). Each batch can be stopped with Ctrl+C and restarted.
+
+| Batch | Command | Time | Peak memory |
+| --- | --- | --- | --- |
+| 1 | `guthi evaluate traces --models qwen3:1.7b --models qwen3:4b-instruct --models qwen2-math:1.5b --models medgemma:4b` | 4.8 h | 5.7 GB |
+| 2 | `guthi evaluate traces --models qwen2.5:7b` | 3.75 h | 7.0 GB |
+| 3 | `guthi evaluate traces --models qwen3:14b` | 2.9 h | 11.6 GB |
+| 4 | `guthi evaluate traces --finish` (clusters, combiner, report; refuses if any answer is missing) | 0.8 h | 7 GB |
+| | **Total** | **about 12.2 h** | |
+
+Before starting: close Brave, Chrome and VS Code (about 7.7 GB), run from the macOS Terminal
+(so closing VS Code does not stop it), keep the Mac plugged in, and start Ollama with
+`OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_CONTEXT_LENGTH=4096 ollama serve`.
+Prefix each batch with `caffeinate -i -s uv run` (the screen may sleep, the Mac may not).
 
 ## Phase D: results (about 1 day)
 

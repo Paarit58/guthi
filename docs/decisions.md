@@ -81,6 +81,12 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 - **Why:** fits one night (about 12 to 13 hours; docs/plan-avengers-adoption.md); the medium
   models are listed as general variants only so placement can put them on hosts; routing
   itself ignores types.
+- **Fitted to one night (measured):** the full plan would take about 17.4 h, so the first
+  night drops `llama3.1:8b` (added on a later night) and runs the 14B on the first 100
+  test questions per area (`baseline_test_per_set: 100`): about 12.2 h. The work is split
+  into batches with `guthi evaluate traces --models ...` (answers only) and `--finish`
+  (clusters, combiner, report), which refuses to run while any planned answer is missing,
+  so clusters are never built from incomplete data.
 - **Data:** the earlier 1,200-question sample (3 areas) was moved to
   `data/traces_old_sample_2026-11-18/`, so the new run samples the 4 areas afresh.
 

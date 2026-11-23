@@ -1,7 +1,8 @@
 # The model pool for Avengers-style routing (decisions D69, D71): the first one-night run.
 # Routing picks models by measured accuracy, so the expert types here only give each model
 # its system prompt and let placement put it on a host. Variants are smallest first.
-# Not in the pool yet: the coder models (no code benchmark area yet).
+# Not in the pool yet: llama3.1:8b (left out to fit one night, about 3.75 h; add it on a
+# later night, the traces are resumable) and the coder models (no code benchmark area yet).
 experts:
   - id: general
     description: "general knowledge, everyday questions, explanations, writing and reasoning"
@@ -10,7 +11,6 @@ experts:
       - {ollama: "qwen3:1.7b", memory_gb: 1.4}          # small; thinking turned off
       - {ollama: "qwen3:4b-instruct", memory_gb: 2.5}   # small; non-thinking build (D59)
       - {ollama: "qwen2.5:7b", memory_gb: 4.7}          # medium
-      - {ollama: "llama3.1:8b", memory_gb: 4.9}         # medium, a second model family
     examples_file: examples/general.txt
     avg_answer_tokens: 250
 

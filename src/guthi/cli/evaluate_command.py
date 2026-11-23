@@ -17,13 +17,18 @@ from guthi.config.settings_loader import (
     load_example_questions,
     load_expert_catalogue,
 )
+from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.evaluation.baselines import PETALS_70B_REFERENCE, compute_single_model_baseline
 from guthi.evaluation.benchmark_loader import BenchmarkLoader, BenchmarkQuestion
 from guthi.evaluation.experiment_runner import DEFAULT_SEED_COUNT, ExperimentRunner
 from guthi.evaluation.result_plots import load_experiments, plot_experiments
 from guthi.evaluation.routing_profile_builder import create_routing_profile, form_teams
-from guthi.evaluation.trace_collector import TraceCollector
+from guthi.evaluation.trace_collector import (
+    TraceCollector,
+    count_missing_answers,
+    select_baseline_questions,
+)
 from guthi.evaluation.trace_report import build_trace_report
 from guthi.evaluation.trace_store import TraceStore
 from guthi.evaluation.validation_report import build_validation_report
@@ -49,11 +54,36 @@ def sample_questions(config: ConfigOption = DEFAULT_EVALUATION_FILE) -> None:
 
 
 @evaluate_app.command(name="traces")
-def collect_traces(config: ConfigOption = DEFAULT_EVALUATION_FILE) -> None:
-    """Record every model on every question (resumable), the matching check and combiner traces."""
+def collect_traces(
+    config: ConfigOption = DEFAULT_EVALUATION_FILE,
+    models: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--models",
+            help="Only record these models' answers, then stop (repeatable). For batches.",
+        ),
+    ] = None,
+    is_finish: Annotated[
+        bool,
+        typer.Option(
+            "--finish",
+            help="Only the last step: match scores, routing profile, combiner runs, report. "
+            "Refuses to run while any planned answer is missing.",
+        ),
+    ] = False,
+) -> None:
+    """Record every model on every question (resumable), then the routing profile, the
+    combiner runs and the report. Use --models and --finish to do it in batches (D71)."""
     configure_logging("INFO", "evaluate")
     settings = load_evaluation_settings(config)
-    asyncio.run(_collect_traces(settings))
+    if models and is_finish:
+        raise typer.BadParameter("use either --models or --finish, not both")
+    if models:
+        asyncio.run(_collect_answers(settings, models))
+        return
+    if not is_finish:
+        asyncio.run(_collect_answers(settings, None))
+    asyncio.run(_finish_traces(settings))
     _write_report(settings)
 
 
@@ -163,10 +193,29 @@ def _load_or_sample_questions(
     return questions
 
 
-async def _collect_traces(settings: EvaluationSettings) -> None:
+def _plan_answers(
+    settings: EvaluationSettings, catalogue: ExpertCatalogue, questions: list[BenchmarkQuestion]
+) -> dict[str, list[BenchmarkQuestion]]:
+    """Which questions each model must answer: the routed pool all of them, single-model
+    baselines only their test subset (D71)."""
+    pool = settings.trace_models or [
+        v.ollama_model for t in catalogue.list_experts() for v in t.variants
+    ]
+    plan: dict[str, list[BenchmarkQuestion]] = {m: list(questions) for m in pool}
+    baseline_questions = select_baseline_questions(questions, settings.baseline_test_per_set)
+    for model in settings.baseline_models:
+        plan[model] = baseline_questions
+    return plan
+
+
+async def _collect_answers(settings: EvaluationSettings, models: list[str] | None) -> None:
+    """Record answers (resumable): the given models only, or every planned model."""
     catalogue = load_expert_catalogue(settings.catalogue_file)
     store = TraceStore(settings.traces_directory)
-    questions = _load_or_sample_questions(settings, store)
+    plan = _plan_answers(settings, catalogue, _load_or_sample_questions(settings, store))
+    unknown = [m for m in models or [] if m not in plan]
+    if unknown:
+        raise typer.BadParameter(f"not in the pool or the baselines: {', '.join(unknown)}")
     async with httpx.AsyncClient() as client:
         collector = TraceCollector(
             catalogue,
@@ -174,12 +223,27 @@ async def _collect_traces(settings: EvaluationSettings) -> None:
             store,
             settings.safety_cap_tokens,
         )
-        # The routed pool on every question; single-model baselines on test questions only (D71).
-        await collector.collect_expert_traces(questions, settings.trace_models or None)
-        if settings.baseline_models:
-            await collector.collect_expert_traces(
-                [q for q in questions if q.split == "test"], settings.baseline_models
-            )
+        for model in models or list(plan):
+            await collector.collect_expert_traces(plan[model], [model])
+    left = count_missing_answers(store, plan)
+    typer.echo("all planned answers recorded" if not left else f"answers still missing: {left}")
+
+
+async def _finish_traces(settings: EvaluationSettings) -> None:
+    """Match scores, the routing profile, combiner runs on the routed teams, Parquet files."""
+    catalogue = load_expert_catalogue(settings.catalogue_file)
+    store = TraceStore(settings.traces_directory)
+    questions = _load_or_sample_questions(settings, store)
+    missing = count_missing_answers(store, _plan_answers(settings, catalogue, questions))
+    if missing:
+        raise typer.BadParameter(f"answers still missing, run those batches first: {missing}")
+    async with httpx.AsyncClient() as client:
+        collector = TraceCollector(
+            catalogue,
+            OllamaModelServer(client, settings.ollama_url),
+            store,
+            settings.safety_cap_tokens,
+        )
         embedder: Embedder = (
             HashingEmbedder()
             if settings.embedder_kind == "hashing"

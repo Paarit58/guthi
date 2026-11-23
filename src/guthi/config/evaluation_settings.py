@@ -44,6 +44,8 @@ class EvaluationSettings(BaseModel):
     trace_models: list[str] = Field(default_factory=list)
     # Single-model baselines traced on the test questions only, e.g. qwen3:14b (D71).
     baseline_models: list[str] = Field(default_factory=list)
+    # Baselines answer only the first N test questions of each area (None: all of them).
+    baseline_test_per_set: int | None = Field(default=None, ge=1)
     # Accuracy routing (D69): topic clusters, smoothing and team size.
     routing_cluster_count: int = Field(default=20, ge=1)
     routing_smoothing_questions: float = Field(default=5.0, ge=0)

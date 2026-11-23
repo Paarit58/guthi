@@ -1,13 +1,15 @@
 # Benchmark sampling and trace collection (guthi evaluate traces / report).
-# First Avengers-style run (docs/plan-avengers-adoption.md): one night, about 12 to 13 hours.
+# First Avengers-style run (docs/plan-avengers-adoption.md): one night, about 12 hours,
+# in 4 batches: guthi evaluate traces --models ... (answers only), then --finish.
 seed: 2026
 question_sets: [gsm8k, general, medical, logic]   # math, knowledge, medical, logic (BIG-Bench Hard)
 is_arc_included: true                  # ARC-Challenge joins the knowledge (general) set
 calibration_per_set: 100
 test_per_set: 150
-catalogue_file: catalogue/experts_pool.yaml   # the 6-model pool (D71)
+catalogue_file: catalogue/experts_pool.yaml   # the 5-model pool for the first night (D71)
 trace_models: []                       # empty: every expert model in the pool catalogue
 baseline_models: [qwen3:14b]           # single big model, test questions only (D71)
+baseline_test_per_set: 100             # the 14B answers the first 100 test questions per area
 traces_directory: data/traces
 reports_directory: data/reports
 ollama_url: http://127.0.0.1:11434

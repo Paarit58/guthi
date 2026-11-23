@@ -7,7 +7,7 @@
    2 or 3 of them whose recorded answers disagree, every combiner variant on those answers.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from itertools import combinations
 
 import structlog
@@ -327,3 +327,33 @@ def _group_scores(rows: list[dict[str, object]]) -> dict[str, dict[ExpertTypeId,
             ExpertTypeId(str(row["expert_type_id"]))
         ] = float(str(row["score"]))
     return grouped
+
+
+def select_baseline_questions(
+    questions: Sequence[BenchmarkQuestion], per_set: int | None
+) -> list[BenchmarkQuestion]:
+    """The test questions a single-model baseline answers: all, or the first per_set of
+    each area in the saved (seeded) order, so every run uses the same subset (D71)."""
+    test = [q for q in questions if q.split == "test"]
+    if per_set is None:
+        return test
+    taken: dict[str, int] = {}
+    chosen = []
+    for question in test:
+        if taken.get(question.question_set, 0) < per_set:
+            taken[question.question_set] = taken.get(question.question_set, 0) + 1
+            chosen.append(question)
+    return chosen
+
+
+def count_missing_answers(
+    store: TraceStore, plan: Mapping[str, Sequence[BenchmarkQuestion]]
+) -> dict[str, int]:
+    """For each model, how many of its planned questions have no recorded answer yet."""
+    missing = {}
+    for model, planned in plan.items():
+        answered = {r.question_id for r in store.load_expert_records(model)}
+        count = sum(1 for q in planned if q.question_id not in answered)
+        if count:
+            missing[model] = count
+    return missing

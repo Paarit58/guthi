@@ -48,3 +48,58 @@ def test_node_rejects_a_bad_share_value() -> None:
     result = CliRunner().invoke(app, ["node", "--share", "maybe"])
 
     assert result.exit_code != 0
+
+
+def test_traces_finish_refuses_while_answers_are_missing(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    import yaml
+
+    from tests.unit.evaluation.test_trace_pipeline import QUESTION
+
+    (tmp_path / "traces").mkdir()
+    (tmp_path / "traces" / "questions.jsonl").write_text(
+        json.dumps(QUESTION.model_dump(mode="json")) + "\n"
+    )
+    config = tmp_path / "evaluation.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "traces_directory": str(tmp_path / "traces"),
+                "catalogue_file": "catalogue/experts_pool.yaml",
+            }
+        )
+    )
+
+    result = CliRunner().invoke(app, ["evaluate", "traces", "--config", str(config), "--finish"])
+
+    assert result.exit_code != 0
+    assert "answers still missing" in result.output
+
+
+def test_traces_rejects_a_model_outside_the_plan(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import yaml
+
+    config = tmp_path / "evaluation.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "traces_directory": str(tmp_path / "traces"),
+                "catalogue_file": "catalogue/experts_pool.yaml",
+            }
+        )
+    )
+    import json
+
+    from tests.unit.evaluation.test_trace_pipeline import QUESTION
+
+    (tmp_path / "traces").mkdir()  # a saved question, so nothing is downloaded
+    (tmp_path / "traces" / "questions.jsonl").write_text(
+        json.dumps(QUESTION.model_dump(mode="json")) + "\n"
+    )
+
+    result = CliRunner().invoke(
+        app, ["evaluate", "traces", "--config", str(config), "--models", "nope:1b"]
+    )
+
+    assert result.exit_code != 0

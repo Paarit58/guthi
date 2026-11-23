@@ -10,6 +10,7 @@ from guthi.domain.catalogue.expert_catalogue import ExpertCatalogue
 from guthi.domain.combining.answer_extractor import AnswerKind
 from guthi.domain.models.expert_type import ExpertRole
 from guthi.domain.models.identifiers import ExpertTypeId, QuestionId
+from guthi.domain.models.trace_record import TraceRecord
 from guthi.domain.routing.expert_selector import ExpertSelector, SelectionRule
 from guthi.evaluation.benchmark_loader import BenchmarkQuestion
 from guthi.evaluation.trace_collector import TraceCollector
@@ -116,3 +117,44 @@ def test_checks_rules_on_calibration_questions_only() -> None:
 
     assert checks
     assert all(c.target_kept_share == 1.0 for c in checks)
+
+
+def test_baseline_answers_the_first_test_questions_of_each_area() -> None:
+    from guthi.evaluation.trace_collector import select_baseline_questions
+
+    questions = [
+        QUESTION.model_copy(
+            update={"question_id": QuestionId(f"{s}{i}"), "question_set": s, "split": split}
+        )
+        for s in ("gsm8k", "general")
+        for i, split in enumerate(["calibration", "test", "test", "test"])
+    ]
+
+    chosen = select_baseline_questions(questions, per_set=2)
+
+    assert [q.question_id for q in chosen] == ["gsm8k1", "gsm8k2", "general1", "general2"]
+    assert len(select_baseline_questions(questions, per_set=None)) == 6
+
+
+def test_counts_answers_still_missing_per_model(tmp_path: Path) -> None:
+    from guthi.evaluation.trace_collector import count_missing_answers
+
+    store = TraceStore(tmp_path)
+    other = QUESTION.model_copy(update={"question_id": QuestionId("q2")})
+    store.append_expert_record(
+        TraceRecord(
+            question_id=QUESTION.question_id,
+            benchmark="gsm8k",
+            expert_type_id=ExpertTypeId("math"),
+            ollama_model="math:0",
+            text="Answer: 162",
+            is_correct=True,
+            prompt_tokens=1,
+            output_tokens=1,
+            compute_s=1.0,
+        )
+    )
+
+    missing = count_missing_answers(store, {"math:0": [QUESTION, other], "big:14b": [other]})
+
+    assert missing == {"math:0": 1, "big:14b": 1}
