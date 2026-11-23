@@ -65,6 +65,8 @@ peer-to-peer (placement, discovery, deadlines, churn, repair) and the research o
 
 ## Part 1: implementation and measurement (next)
 
+Detailed plan for steps 1 to 3 (model pool, question areas, code changes): `docs/plan-avengers-adoption.md`.
+
 | # | Step | Shows | Time |
 | --- | --- | --- | --- |
 | 1 | Avengers-style routing; strongest model that fits as team members; combiner recorded on placed models | Accuracy from the published method | about 1 day of code |
