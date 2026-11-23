@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 
 class _TextEncoder(Protocol):
@@ -45,5 +45,5 @@ class SentenceTransformerEmbedder:
         """Import and load sentence-transformers (imported here: it is an optional extra)."""
         from sentence_transformers import SentenceTransformer
 
-        encoder: _TextEncoder = SentenceTransformer(self._model_name, device=self._device)
-        return encoder
+        # The library's own encode() signature is wider than the part this adapter uses.
+        return cast(_TextEncoder, SentenceTransformer(self._model_name, device=self._device))

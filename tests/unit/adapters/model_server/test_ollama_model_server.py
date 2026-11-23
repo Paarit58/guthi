@@ -127,7 +127,30 @@ async def test_answers_with_a_real_ollama() -> None:
         server = OllamaModelServer(client)
         await server.ensure_loaded(model)
 
-        result = await server.generate(model, "", "What is 2 + 2? Reply with a number.", 16)
+        # Room to finish: small math models explain their steps before the answer.
+        result = await server.generate(
+            model,
+            "Answer the question clearly and correctly. End with 'Answer: <value>'.",
+            "What is 2 + 2?",
+            max_tokens=256,
+        )
 
     assert "4" in result.text
-    assert result.output_tokens > 0
+    assert 0 < result.output_tokens <= 256
+    assert result.compute_s > 0
+
+
+def test_removes_reasoning_that_leaked_into_the_answer() -> None:
+    from guthi.adapters.model_server.ollama_model_server import remove_reasoning
+
+    assert (
+        remove_reasoning("Okay, let me think... 180 - 18 = 162.\n</think>\n\nAnswer: 162")
+        == "Answer: 162"
+    )
+    assert remove_reasoning("<think>hmm</think>Answer: B") == "Answer: B"
+    assert remove_reasoning("Answer: 4") == "Answer: 4"
+    medgemma = (
+        "<unused94> thought\n1. Identify the question...<unused95>"
+        "A cold lasts 7 to 10 days.\n\nAnswer: 7-10 days"
+    )
+    assert remove_reasoning(medgemma) == "A cold lasts 7 to 10 days.\n\nAnswer: 7-10 days"

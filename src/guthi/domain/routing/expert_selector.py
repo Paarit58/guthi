@@ -25,12 +25,14 @@ class ExpertSelector:
         selection_ratio: float,
         selection_gap: float,
         max_expert_types: int = 3,
+        min_expert_types: int = MIN_EXPERT_TYPES,
         general_expert_type_id: ExpertTypeId = GENERAL_EXPERT_TYPE_ID,
     ) -> None:
         self._rule = rule
         self._selection_ratio = selection_ratio
         self._selection_gap = selection_gap
         self._max_expert_types = max_expert_types
+        self._min_expert_types = min_expert_types  # 1: no second opinion (baseline B2)
         self._general_expert_type_id = general_expert_type_id
 
     def select_expert_types(self, scores: Mapping[ExpertTypeId, float]) -> list[ExpertTypeId]:
@@ -41,7 +43,7 @@ class ExpertSelector:
             best_score = scores[ranked[0]]
             threshold = self._compute_threshold(best_score)
             selected = [t for t in ranked if scores[t] >= threshold][: self._max_expert_types]
-        if len(selected) < MIN_EXPERT_TYPES and self._general_expert_type_id not in selected:
+        if len(selected) < self._min_expert_types and self._general_expert_type_id not in selected:
             selected.append(self._general_expert_type_id)
         return selected
 

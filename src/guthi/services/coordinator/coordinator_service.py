@@ -6,9 +6,10 @@ from typing import Any
 import structlog
 
 from guthi.domain.errors import GuthiError
-from guthi.domain.models.identifiers import NodeId, RegionId
+from guthi.domain.models.identifiers import ExpertTypeId, NodeId, RegionId
 from guthi.domain.models.node_profile import NodeProfile
 from guthi.domain.models.placement_plan import Assignment, PlacementPlan
+from guthi.domain.models.skill_profile import SkillProfile
 from guthi.domain.placement.missing_type_finder import MissingTypeFinder
 from guthi.domain.placement.placement_policy import PlacementPolicy, SwarmState
 from guthi.domain.placement.repair_planner import RepairPlanner
@@ -18,6 +19,8 @@ from guthi.domain.registry_keys import (
     CURRENT_SUBKEY,
     PLAN_KEY,
     PLAN_TTL_S,
+    SKILLS_TTL_S,
+    build_skills_key,
 )
 from guthi.observability import event_names
 from guthi.ports.registry import Registry
@@ -45,7 +48,9 @@ class CoordinatorService:
         registry: Registry,
         transport: Transport,
         region_delays_ms: dict[tuple[RegionId, RegionId], float] | None = None,
+        skill_profiles: dict[ExpertTypeId, SkillProfile] | None = None,
     ) -> None:
+        self._skill_profiles = skill_profiles  # research layer; MVP policies ignore them
         self._node_id = node_id
         self._address = address
         self._policy = policy
@@ -124,6 +129,16 @@ class CoordinatorService:
         value: dict[str, Any] = {"node_id": self._node_id, "address": self._address}
         await self._registry.put(COORDINATOR_KEY, CURRENT_SUBKEY, value, COORDINATOR_TTL_S)
 
+    async def publish_skill_profiles(self) -> None:
+        """Post every skill profile under skills/<type> (research layer)."""
+        for expert_type_id, profile in (self._skill_profiles or {}).items():
+            await self._registry.put(
+                build_skills_key(expert_type_id),
+                CURRENT_SUBKEY,
+                profile.model_dump(mode="json"),
+                SKILLS_TTL_S,
+            )
+
     async def _update_plan(self, assignments: list[Assignment], version: int | None = None) -> None:
         """Store the next plan version with fresh missing types, then publish it."""
         next_version = version if version is not None else self._plan.version + 1
@@ -138,6 +153,7 @@ class CoordinatorService:
             live_hosts=list(self._hosts.values()),
             demand=await self._demand_tracker.compute_demand(),
             region_delays_ms=self._region_delays_ms,
+            skill_profiles=self._skill_profiles,
         )
 
     async def _send_assignment(self, assignment: Assignment, plan_version: int) -> None:

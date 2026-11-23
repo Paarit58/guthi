@@ -35,6 +35,7 @@ routing:
   deadline_s: 20
   combiner_reserve_s: 6
   max_expert_types: 3
+  min_expert_types: 2          # add general as a second opinion below this
   selection_rule: ratio       # ratio | gap (default fixed in step 8)
   selection_ratio: 0.8
   selection_gap: 0.05

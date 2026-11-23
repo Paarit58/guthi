@@ -67,3 +67,11 @@ def test_selects_nothing_from_no_scores() -> None:
     selector = ExpertSelector(SelectionRule.GAP, selection_ratio=0.8, selection_gap=0.05)
 
     assert selector.select_expert_types({}) == ["general"]
+
+
+def test_routes_to_one_expert_when_minimum_is_one() -> None:
+    selector = ExpertSelector(
+        SelectionRule.RATIO, selection_ratio=0.8, selection_gap=0.05, min_expert_types=1
+    )
+
+    assert selector.select_expert_types(scores_of(math=0.82, general=0.45)) == ["math"]

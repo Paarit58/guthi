@@ -14,17 +14,75 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 | Check | Task | Needs | Command |
 | --- | --- | --- | --- |
-| Ollama adapter against a real Ollama | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
-| `guthi node` + `guthi ask` with real models | 5 | Ollama + all models, `embed` extra | see README |
-| 30-minute emulation with churn, at least one departure and repair, overruns under 5% | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
+| ~~Ollama adapter against a real Ollama~~ **done 2026-11-18** (passed after giving the test 256 tokens) | 4 | Ollama + `qwen2-math:1.5b` | `uv run pytest -m ollama` |
+| ~~`guthi node` + `guthi ask` with real models~~ **done 2026-11-20**: correct answers (Rs 162 in 3.2 s after D59; 12.4 s before) | 5 | Ollama + all models, `embed` extra | see README |
+| 30-minute emulation with churn, at least one departure and repair, overruns under 5% (run 1, 2026-11-20: works, but 29% overruns and 0 repairs; run 2, 2026-11-21, single-Mac scenario: 20 repairs, 10.5% overruns, 35% timeouts from MedGemma 1.5 (D61); see `docs/results/`) | 7 | Ollama + all models | `uv run guthi emulate configs/scenarios/emulation_small.yaml` |
 | Benchmark traces: every model on 1,200 questions, matching check, combiner traces (about 1 to 2 days unattended) | 8 | Ollama + all models, `embed` extra, internet for Hugging Face | `uv run guthi evaluate traces` |
 | Set the default selection rule from the trace report in `configs/node.example.yaml` and how-it-works.md | 8 | the trace report | read `data/reports/traces.md` |
 | Experiments and charts (B1, E2, E3 x6, E4 x3, 3 seeds each, 30 min per run: about 16 hours) | 9 | the traces above + Ollama | `uv run guthi evaluate run configs/scenarios/experiments/<name>.yaml`, then `uv run guthi evaluate plot <ids...>` |
+| Skill profiles for all MVP experts from real traces | 12 | the traces above | `uv run guthi skills build` |
+| Simulator on real traces: 500 peers, 1 hour (25 s on synthetic traces) | 10 | the traces above | `uv run guthi simulate run configs/scenarios/simulation_500_peers.yaml --seeds 3` |
+| Sweep E3 to E6 with B2 to B4 at 50, 200, 500 peers (79 configurations x 3 seeds) | 11 | the traces above | `uv run guthi simulate sweep configs/scenarios/simulation_500_peers.yaml`, then `uv run guthi evaluate plot data/simulations/sweep --with-baselines` |
+| Validation report (simulator vs emulation) | 11 | an emulation experiment with real Ollama | see `configs/scenarios/simulation_emulation_small.yaml`, then `uv run guthi evaluate validate ...` |
 | CI green on macOS for PRs #1 and #2 | 1 | a free GitHub macOS runner (jobs were cancelled twice for lack of capacity; PR #3, which contains the same code, passed on macOS) | re-run the job |
 
 ---
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
+
+### D61. `medgemma:4b` instead of `medgemma1.5:4b`; its reasoning markers are removed — applied (2026-11-22)
+- **What:** the medical expert is now `medgemma:4b` (MedGemma 1, same 3.3 GB size). The
+  Ollama adapter also removes anything up to `<unused95>`, MedGemma 1.5's end-of-reasoning
+  marker, as it already does for `</think>`.
+- **Why:** in the second emulation run (`docs/results/2026-11-21-emulation-single-mac.md`)
+  medical answers took a median of 43 s and 1,024 tokens (the safety cap), so they always
+  missed the 14 s budget and slowed the shared GPU for every other expert. MedGemma 1.5
+  writes a long hidden reasoning section (`<unused94> thought ... <unused95>`) before every
+  answer; Ollama does not treat it as thinking, so `think: false` cannot turn it off
+  ("How long does a common cold last?": 410 tokens, 9.4 s). `medgemma:4b` answers directly:
+  25 tokens in 0.5 s for the same question, 37 tokens for the resting heart rate, and 498
+  tokens (11.5 s) for snake-bite first aid; all correct, all ending with "Answer:" when asked.
+- **Alternative:** keep MedGemma 1.5 and strip its reasoning (still pays the time), or give
+  medical a longer budget.
+- **Setup:** `ollama pull medgemma:4b`; `medgemma1.5:4b` is no longer used.
+- **Where:** `catalogue/experts.yaml`, `catalogue/experts_large_only.yaml`,
+  `adapters/model_server/ollama_model_server.py` (`remove_reasoning`), design docs.
+
+### D60. An emulation scenario sized for one Mac — applied (2026-11-21)
+- **What:** `configs/scenarios/emulation_single_mac.yaml`: 12 `mac_16` nodes in 2 regions
+  (7 ktm, 5 pkr), 1 question per 20 s for 60 minutes, churn 20% offline (10 min on,
+  2.5 min off). Ollama started with `OLLAMA_NUM_PARALLEL=2 OLLAMA_MAX_LOADED_MODELS=4`.
+- **Why:** the first run (`docs/results/2026-11-20-emulation-small.md`) was not valid:
+  one shared GPU served 8 nodes at 1 question per 5 s (29% overruns), the `gpu_24` class
+  slowed every Mac node 2.5x, and 6 hosts in 4 regions left code and medical unplaced and
+  repair without a candidate. This scenario keeps the GPU mostly idle, runs hosts at the
+  Mac's real speed, and places both combiners plus all 4 experts and a spare in each region
+  (checked in the simulator: ktm = 2 combiners, general, math, code, medical, general;
+  pkr = general, math, code, medical, general).
+- **Ollama settings:** 2 requests at once because one question's experts are asked in
+  parallel; with 1, the second always waited for the first and counted as an overrun.
+  Ollama's own timing then includes the shared-GPU slowdown, so overruns still flag any
+  real queueing beyond that. 4 loaded models: the 4 different models placed stay in memory
+  (about 9 GB of 24 GB), so none is swapped in and out.
+- **Not a substitute** for realistic scale: large swarms and timing at scale belong to the
+  simulator (step 10), validated against a light emulation (step 11).
+
+### D59. `qwen3:4b-instruct` instead of `qwen3:4b`; leaked reasoning is removed — applied (2026-11-20)
+- **What:** the larger general variant and the smaller combiner are now
+  `qwen3:4b-instruct` (same size, 2.5 GB). The Ollama adapter also removes anything up to
+  `</think>` from an answer.
+- **Why:** the first real run (`guthi ask`, step 5 check) answered correctly (Rs 162) but
+  the answer contained the model's whole chain of thought, ending in `</think>`, and took
+  12.4 s of the 14 s expert budget. The Ollama library's `qwen3:4b` tag is now the
+  thinking-only 2507 build: it reasons even with `think: false` and puts the reasoning in
+  the answer text (checked on Ollama 0.40.16: "What is 2+2?" gave 120 tokens of reasoning).
+  `qwen3:4b-instruct` is the non-thinking build of the same model: "2 + 2 = 4." in 9 tokens.
+  `qwen3:1.7b` still obeys `think: false` and is unchanged.
+- **Alternative:** keep the thinking model and allow longer deadlines (it spends most of
+  its time reasoning), or use `qwen2.5:3b` as the larger general model.
+- **Setup:** `ollama pull qwen3:4b-instruct`; the plain `qwen3:4b` is no longer used.
+- **Where:** `catalogue/*.yaml`, `adapters/model_server/ollama_model_server.py`
+  (`remove_reasoning`), design docs' model tables.
 
 ### D10. The combiner's typical answer is 200 tokens, not 300 — applied
 - **What:** `catalogue/experts.yaml`, combiner `avg_answer_tokens: 200`.
@@ -125,6 +183,96 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
   runs at 20 s and delay x1, so each chart varies one factor.
 - **Where:** `configs/scenarios/experiments/`, `evaluation/experiment_runner.py`,
   `evaluation/result_plots.py`.
+
+### F1. Finding: two combiners do not scale to hundreds of peers — not changed
+- In a 500-peer simulation (synthetic traces, 2 questions per second) 19% of answers were
+  `fallback`: the combiner was too busy or too slow. The placement rule asks for 2 combiners
+  in the whole swarm and adds copies only of experts, so combiner capacity stays fixed
+  while demand grows with the swarm.
+- **Not changed** because it is the specified MVP rule and a result worth reporting.
+  `placement.combiners_required` can be raised per scenario; a rule that scales combiners
+  with demand (like expert copies) is a candidate improvement for the research layer.
+
+### D49. In the simulator, answers agree only by their marked final values — applied
+- **Why:** the real client compares free-text answers by embedding similarity, but the
+  traces hold no embeddings of answers. Pairs without a marked value count as disagreeing
+  (so the combiner runs), which may slightly overstate combining. Experts are prompted to
+  end with "Answer: <value>", so most answers have one.
+- **Where:** `simulation/simulation_engine.py`.
+
+### D50. The simulator uses the step 8 matching scores instead of question vectors — applied
+- **Why:** the scores are exactly what the expert matcher computes from the vectors; using
+  them avoids storing 384-number vectors per question and gives identical selections.
+- **Where:** `simulation/workload_generator.py`.
+
+### D51. Simulator simplifications — applied
+- All peers send heartbeats at the same moments (every 5 s and 10 s) instead of each on
+  its own phase; all clients share one cache of announcements refreshed every 2 s; each
+  client keeps its own delays and penalty box. The expiry rules are the real ones
+  (`InMemoryRegistry`, run inside SimPy without waiting: `simulation/coroutine_runner.py`).
+- Network: one-way delay = half the region round-trip time, no jitter or loss; a call to
+  an offline peer fails after one round trip; work in progress is lost when a peer leaves.
+- An assigned model takes `model_load_s` (10 s) to load (D52).
+- An unrecorded combiner result counts as correct when any expert was right and is marked
+  `assumed` (step 10 rule); its compute time is the combiner's typical answer length at
+  the host's speed.
+- **Where:** `simulation/*`.
+
+### D52. Model load time of 10 s in the simulator — applied
+- **Why:** loading a 1 to 5 GB model from disk into memory takes seconds; 10 s is a rough
+  value for an SSD. It matters only after joins and repairs. Scenario field `model_load_s`.
+
+### D53. Simulated speeds are absolute — applied
+- A peer's speed = the reference class speed / its class speed factor, and an answer takes
+  the trace's `compute_s` (recorded on the reference machine) x the speed factor. Unlike
+  emulation (D36) no class is capped at the machine's speed.
+
+### D54. Validation tolerance — applied
+- The simulator matches emulation when accuracy differs by at most 5 points, median
+  latency by at most 20%, 95th-percentile latency by at most 25%, and the latency
+  distributions by a Kolmogorov-Smirnov distance of at most 0.2. Only emulation seeds with
+  overruns under 5% are used.
+- **Why:** with about 360 questions per 30-minute run, the 95% interval of an accuracy is
+  about ±5 points, so a smaller tolerance could not be checked; latency is looser in the
+  tail because the shared Ollama makes emulated tails pessimistic (known limitation).
+- **Where:** `evaluation/validation_report.py`.
+
+### D55. `speed_reference: fastest_class` makes the simulator time like emulation — applied
+- **Why:** to compare the two on one scenario, both must give each class the same speed;
+  with this option the simulator divides speed factors by the fastest class's, as the
+  emulation launcher does (D36). Set `reference_tokens_per_s` to the speed the emulation
+  measured. Used by `configs/scenarios/simulation_emulation_small.yaml`.
+
+### D56. How the baselines are run — applied
+- B1: the best general variant alone, from traces (`evaluation/baselines.py`), and as an
+  emulation scenario (`b1_single_general`).
+- B2: `routing.min_expert_types: 1` and `max_expert_types: 1` (new setting; the "add general
+  if fewer than 2" rule needed a switch).
+- B3: random placement (`b3_n<size>_random` in the sweep, also E5's random arm).
+- B4: all peers with no network delay (`network.delay_multiplier: 0`) and no churn.
+- B5: reference values only, labelled as such: about 170 s latency (the thesis floor model)
+  and Llama 2 70B accuracy (GSM8K 56.8%, MMLU 68.9%; Touvron et al. 2023). No medical value.
+
+### D57. The step 11 sweep — applied
+- From `simulation_500_peers.yaml`, at 50, 200 and 500 peers (node groups scaled in
+  proportion, sizes exact, one coordinator): E4 churn 0/10/20/40%; at 20% churn B2, B3 and
+  E6 (`catalogue/experts_large_only.yaml`, without the 1.5B/1.7B variants that have a
+  larger sibling); E3 deadline 10/20/30 s x delay x1/x3 without churn; and B4 once at the
+  largest size. 79 configurations; `sweep.json` lists them for `guthi evaluate plot`.
+- Charts hold the other factors fixed; charts that would need more than 12 labels
+  (accuracy vs latency, latency boxes) are only drawn for smaller sets.
+
+### D58. Research-layer hooks — applied
+- One `create_placement_policy(name, ...)` used by real nodes and the simulator, so a
+  scenario's `placement.policy` is the only change needed (`coverage` is a stub that
+  raises `NotImplementedError`).
+- Skill profiles: calibration questions sorted by id; the default (smallest) variant's
+  traces; a missing trace counts as wrong. Overlap = the share of questions both types get
+  wrong ("fail together"); coverage = the share at least one gets right.
+- The coordinator reads `catalogue/skills/*.json` if present and posts them under
+  `skills/<type>` every 300 s (expiry 900 s); SwarmState carries them to the policy.
+- **Where:** `domain/placement/policy_factory.py`, `domain/models/skill_profile.py`,
+  `evaluation/skill_profile_builder.py`, `services/coordinator/coordinator_service.py`.
 
 ---
 

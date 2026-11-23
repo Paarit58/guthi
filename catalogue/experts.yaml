@@ -9,7 +9,7 @@ experts:
     role: expert
     variants:                    # qwen3 runs with thinking mode off
       - {ollama: "qwen3:1.7b", memory_gb: 1.4}
-      - {ollama: "qwen3:4b", memory_gb: 2.5}
+      - {ollama: "qwen3:4b-instruct", memory_gb: 2.5}
     examples_file: examples/general.txt
     avg_answer_tokens: 250
 
@@ -34,7 +34,7 @@ experts:
     description: "diseases, symptoms, medicines, dosage and health advice"
     role: expert
     variants:
-      - {ollama: "medgemma1.5:4b", memory_gb: 3.3}
+      - {ollama: "medgemma:4b", memory_gb: 3.3}
     examples_file: examples/medical.txt
     avg_answer_tokens: 300
 
@@ -42,6 +42,6 @@ experts:
     description: "reading several answers and writing the best final answer"
     role: combiner               # never matched to questions, so no examples
     variants:
-      - {ollama: "qwen3:4b", memory_gb: 2.5}
+      - {ollama: "qwen3:4b-instruct", memory_gb: 2.5}
       - {ollama: "qwen2.5:7b", memory_gb: 4.7}
     avg_answer_tokens: 200       # one final answer, shorter than an expert's reasoning (decisions D10)

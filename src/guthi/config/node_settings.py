@@ -59,6 +59,7 @@ class RoutingSettings(BaseModel):
     deadline_s: float = Field(default=20, gt=0)  # room for experts plus synthesis
     combiner_reserve_s: float = Field(default=6, ge=0)  # time for the combiner to read and write
     max_expert_types: int = Field(default=3, ge=1)  # more adds compute with little gain
+    min_expert_types: int = Field(default=2, ge=1)  # add general below this; 1 = baseline B2
     selection_rule: Literal["ratio", "gap"] = "ratio"  # default fixed in step 8
     selection_ratio: float = Field(default=0.8, gt=0, le=1)  # keep scores >= ratio x best
     selection_gap: float = Field(default=0.05, ge=0)  # keep scores >= best - gap

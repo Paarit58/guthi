@@ -1,0 +1,30 @@
+# The emulation sized for ONE Mac (decisions D60): a run whose numbers mean something on a
+# single shared GPU, rather than a realistic large swarm (that is the simulator's job).
+#
+# Why these values:
+# - Only mac_16 hosts: every host runs at this Mac's real speed (no 2.5x slow-down from a
+#   faster class), so general, medical and combiners all pass the fit check.
+# - 2 regions, 12 nodes: room for both combiners, all 4 expert types in each region, and a
+#   spare copy per region, so the right expert is always nearby and repair has a host to move.
+# - 1 question per 20 s for 60 minutes (~180 questions): the one GPU stays mostly idle, so
+#   timing is not distorted by queueing behind other virtual nodes.
+# - Churn 20% offline (10 min online, 2.5 min offline on average): several departures and
+#   returns within the hour.
+#
+# Start Ollama for this run with:
+#   OLLAMA_NUM_PARALLEL=2 OLLAMA_MAX_LOADED_MODELS=4 ollama serve
+# (2 at once: the experts of one question are asked in parallel; 4 loaded: every model this
+#  scenario places stays in memory, so nothing is swapped in and out.)
+mode: emulate
+seed: 7
+duration_s: 3600
+nodes:
+  - {count: 1, region_id: ktm, hardware: mac_16, coordinator: true, churn: false}
+  - {count: 6, region_id: ktm, hardware: mac_16}
+  - {count: 5, region_id: pkr, hardware: mac_16}
+churn: {mean_online_s: 600, mean_offline_s: 150}
+workload:
+  rate_per_s: 0.05
+  question_source: catalogue_examples
+  region_mix: {ktm: 0.6, pkr: 0.4}
+placement: {policy: gap_filling}

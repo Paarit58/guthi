@@ -8,6 +8,22 @@ from guthi.domain.errors import ModelServerError
 from guthi.ports.model_server import GenerateResult
 
 _NANOSECONDS_PER_SECOND = 1e9
+# Markers that end a reasoning section leaked into the answer: qwen3 thinking builds use
+# </think>, MedGemma 1.5 uses <unused95> (after "<unused94> thought").
+_END_OF_REASONING_MARKERS = ("</think>", "<unused95>")
+
+
+def remove_reasoning(text: str) -> str:
+    """Drop a reasoning section that leaked into the answer (everything up to its end marker).
+
+    Some models reason even when asked not to and put their reasoning in the answer text:
+    the qwen3 2507 thinking builds (D59) and MedGemma 1.5 (D61). Only the part after the
+    last end marker is the answer.
+    """
+    for marker in _END_OF_REASONING_MARKERS:
+        if marker in text:
+            text = text.rsplit(marker, 1)[1]
+    return text.strip()
 
 
 class OllamaModelServer:
@@ -69,7 +85,7 @@ class OllamaModelServer:
             raise ModelServerError(f"Ollama reply for {ollama_model} has no message") from error
         compute_ns = reply.get("prompt_eval_duration", 0) + reply.get("eval_duration", 0)
         return GenerateResult(
-            text=text,
+            text=remove_reasoning(text),
             prompt_tokens=reply.get("prompt_eval_count", 0),
             output_tokens=reply.get("eval_count", 0),
             compute_s=compute_ns / _NANOSECONDS_PER_SECOND,

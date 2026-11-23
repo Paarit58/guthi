@@ -178,3 +178,19 @@ def test_selects_no_combiner_when_none_fits_the_reserve(selector: HostSelector) 
     )
 
     assert choice is None
+
+
+def test_adds_no_replacement_when_one_type_is_enough() -> None:
+    selector = HostSelector(LatencyEstimator(), min_expert_types=1)
+
+    choices = selector.select_hosts(
+        selected_expert_type_ids=ids("math"),
+        scores={ExpertTypeId("math"): 0.8, ExpertTypeId("general"): 0.5},
+        announcements=[make_announcement("m", "math"), make_announcement("g", "general")],
+        network_delays_s={},
+        avg_answer_tokens=ANSWER_TOKENS,
+        time_budget_s=14.0,
+        excluded_node_ids=set(),
+    )
+
+    assert [c.expert_type_id for c in choices] == ["math"]
