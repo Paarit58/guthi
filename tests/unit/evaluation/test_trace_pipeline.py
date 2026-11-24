@@ -158,3 +158,41 @@ def test_counts_answers_still_missing_per_model(tmp_path: Path) -> None:
     missing = count_missing_answers(store, {"math:0": [QUESTION, other], "big:14b": [other]})
 
     assert missing == {"math:0": 1, "big:14b": 1}
+
+
+class FailingServer(ReplayModelServer):
+    def __init__(self, status_code: int | None) -> None:
+        super().__init__({}, FakeClock())
+        self.status_code = status_code
+
+    async def generate(self, *args, **kwargs) -> GenerateResult:  # type: ignore[no-untyped-def]
+        from guthi.domain.errors import ModelServerError
+
+        raise ModelServerError("prediction aborted, token repeat limit reached", self.status_code)
+
+
+async def test_records_a_model_failure_as_a_wrong_answer(
+    tmp_path: Path, catalogue: ExpertCatalogue
+) -> None:
+    store = TraceStore(tmp_path)
+    collector = TraceCollector(
+        catalogue, FailingServer(status_code=500), store, safety_cap_tokens=64
+    )
+
+    assert await collector.collect_expert_traces([QUESTION], ["math:0"]) == 1
+
+    record = store.load_expert_records("math:0")[0]
+    assert not record.is_correct
+    assert record.text.startswith("[no answer:")
+
+
+async def test_skips_an_unreachable_server_so_the_next_run_retries(
+    tmp_path: Path, catalogue: ExpertCatalogue
+) -> None:
+    store = TraceStore(tmp_path)
+    collector = TraceCollector(
+        catalogue, FailingServer(status_code=None), store, safety_cap_tokens=64
+    )
+
+    assert await collector.collect_expert_traces([QUESTION], ["math:0"]) == 0
+    assert store.load_expert_records("math:0") == []

@@ -201,6 +201,15 @@ class TraceCollector:
                         logger.warning(
                             "evaluation.traces.failed", ollama_model=model, error=str(error)
                         )
+                        if error.status_code is None:
+                            continue  # not reached: try again on the next run
+                        failed = _record_failed_answer(question, COMBINER_TYPE_ID, model, error)
+                        self._store.append_combiner_record(
+                            failed.model_copy(
+                                update={"combined_ollama_models": [a.ollama_model for a in answers]}
+                            )
+                        )
+                        new_count += 1
                         continue
                     self._store.append_combiner_record(
                         TraceRecord(
@@ -273,7 +282,9 @@ class TraceCollector:
             )
         except ModelServerError as error:
             logger.warning("evaluation.traces.failed", ollama_model=model, error=str(error))
-            return None
+            if error.status_code is None:
+                return None  # not reached: try again on the next run
+            return _record_failed_answer(question, expert_type.expert_type_id, model, error)
         return TraceRecord(
             question_id=question.question_id,
             benchmark=question.benchmark,
@@ -357,3 +368,21 @@ def count_missing_answers(
         if count:
             missing[model] = count
     return missing
+
+
+def _record_failed_answer(
+    question: BenchmarkQuestion, expert_type_id: ExpertTypeId, model: str, error: ModelServerError
+) -> TraceRecord:
+    """The model replied with an error (e.g. a repetition loop): it gave no answer, which
+    counts as wrong. Recorded so a resumed run does not retry a deterministic failure (D72)."""
+    return TraceRecord(
+        question_id=question.question_id,
+        benchmark=question.benchmark,
+        expert_type_id=expert_type_id,
+        ollama_model=model,
+        text=f"[no answer: {error}]",
+        is_correct=False,
+        prompt_tokens=0,
+        output_tokens=0,
+        compute_s=0.0,
+    )

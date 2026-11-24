@@ -18,7 +18,15 @@ class ExpertNotLoadedError(GuthiError):
 
 
 class ModelServerError(GuthiError):
-    """The model server failed to load a model or generate an answer."""
+    """The model server failed to load a model or generate an answer.
+
+    status_code is set when the server replied with an error (the model itself failed, e.g.
+    a repetition loop); it is None when the server could not be reached.
+    """
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class RegistryError(GuthiError):

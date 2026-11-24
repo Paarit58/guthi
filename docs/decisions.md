@@ -30,6 +30,19 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
 
+### D72. A model that fails to answer is recorded as a wrong answer — applied (2026-11-24)
+- **What:** when the model server replies with an error for a question (the model itself
+  failed), the trace records an answer `[no answer: <error>]` counted as wrong, with 0 tokens
+  and 0 s. When the server could not be reached at all, nothing is recorded, so the next run
+  tries again.
+- **Why:** in the first overnight batch, `qwen2-math:1.5b` fell into a repetition loop on one
+  MedMCQA question and Ollama aborted it ("token repeat limit reached"). Models run at
+  temperature 0, so retrying gives the same failure; skipping it left the answer "missing"
+  forever and `guthi evaluate traces --finish` would never run. Not answering is a wrong
+  answer for a benchmark, so this is also the honest score.
+- **Where:** `domain/errors.py` (`ModelServerError.status_code`),
+  `adapters/model_server/ollama_model_server.py`, `evaluation/trace_collector.py`.
+
 ### D69. Avengers-style accuracy routing — applied (2026-11-23)
 - **What:** a new routing method next to the existing one (`routing.method: similarity |
   accuracy`). Calibration questions are embedded (MiniLM) and grouped by spherical k-means

@@ -108,7 +108,8 @@ class OllamaModelServer:
             reply = response.json()
         except httpx.HTTPStatusError as error:
             raise ModelServerError(
-                f"Ollama {path} replied {error.response.status_code}: {error.response.text[:200]}"
+                f"Ollama {path} replied {error.response.status_code}: {error.response.text[:200]}",
+                status_code=error.response.status_code,
             ) from error
         except (httpx.HTTPError, ValueError) as error:
             raise ModelServerError(f"Ollama {path} failed: {error!r}") from error
