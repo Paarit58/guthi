@@ -46,7 +46,7 @@ from guthi.domain.models.routing_profile import RoutingProfile
 from guthi.domain.placement.fit_checker import FitChecker
 from guthi.domain.placement.missing_type_finder import MissingTypeFinder
 from guthi.domain.placement.placement_policy import PlacementPolicy
-from guthi.domain.placement.policy_factory import create_placement_policy
+from guthi.domain.placement.policy_factory import MODEL_AWARE_POLICIES, create_placement_policy
 from guthi.domain.placement.repair_planner import RepairPlanner
 from guthi.domain.registry_keys import (
     CLIENT_CACHE_REFRESH_S,
@@ -331,7 +331,12 @@ class NodeRuntime:
                 node_id=profile.node_id,
                 address=self.address,
                 policy=self._create_policy(catalogue, fit_checker),
-                repair_planner=RepairPlanner(catalogue, fit_checker),
+                repair_planner=RepairPlanner(
+                    catalogue,
+                    fit_checker,
+                    is_model_aware=settings.placement.policy in MODEL_AWARE_POLICIES
+                    and self._load_routing_profile() is not None,
+                ),
                 missing_type_finder=MissingTypeFinder(catalogue, fit_checker),
                 demand_tracker=DemandTracker(adapters.registry),
                 registry=adapters.registry,
@@ -388,22 +393,43 @@ class NodeRuntime:
         """
         if self._settings.routing.method != "accuracy":
             return None
+        profile = self._load_routing_profile()
+        if profile is None:
+            logger.warning("node.routing.fallback", reason="no routing profile; using similarity")
+            return None
+        return AccuracyRouter(profile)
+
+    def _load_routing_profile(self) -> RoutingProfile | None:
+        """catalogue/routing/profile.json (written by guthi skills build), or None."""
         profile_file = self._catalogue_file.parent / "routing" / "profile.json"
         if not profile_file.exists():
-            logger.warning("node.routing.fallback", reason=f"no {profile_file}; using similarity")
             return None
-        return AccuracyRouter(RoutingProfile.model_validate_json(profile_file.read_text("utf-8")))
+        return RoutingProfile.model_validate_json(profile_file.read_text("utf-8"))
 
     def _create_policy(
         self, catalogue: ExpertCatalogue, fit_checker: FitChecker
     ) -> PlacementPolicy:
+        """The configured policy; team_coverage without a routing profile falls back to gap
+        filling and says so (like accuracy routing does)."""
         placement = self._settings.placement
+        policy_name = placement.policy
+        routing_profile = None
+        if policy_name == "team_coverage":
+            routing_profile = self._load_routing_profile()
+            if routing_profile is None:
+                logger.warning(
+                    "node.placement.fallback", reason="no routing profile; using gap_filling"
+                )
+                policy_name = "gap_filling"
         return create_placement_policy(
-            placement.policy,
+            policy_name,
             catalogue,
             fit_checker,
             np.random.default_rng(RANDOM_POLICY_SEED),
             placement.combiners_required,
+            routing_profile=routing_profile,
+            team_size=self._settings.routing.team_size,
+            combiner_calls_per_question=placement.combiner_calls_per_question,
         )
 
     async def _join_swarm(self, host: HostService) -> None:

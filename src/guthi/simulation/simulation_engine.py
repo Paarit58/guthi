@@ -37,7 +37,7 @@ from guthi.domain.models.placement_plan import Assignment
 from guthi.domain.models.trace_record import TraceRecord
 from guthi.domain.placement.fit_checker import FitChecker
 from guthi.domain.placement.missing_type_finder import MissingTypeFinder
-from guthi.domain.placement.policy_factory import create_placement_policy
+from guthi.domain.placement.policy_factory import MODEL_AWARE_POLICIES, create_placement_policy
 from guthi.domain.placement.repair_planner import RepairPlanner
 from guthi.domain.registry_keys import (
     CLIENT_CACHE_REFRESH_S,
@@ -109,6 +109,15 @@ class SimulationEngine:
             t.expert_type_id: t.avg_answer_tokens for t in self._catalogue.list_expert_types()
         }
         self._combiner_type_ids = [t.expert_type_id for t in self._catalogue.list_combiners()]
+        # The routing profile feeds accuracy routing (D69) and team-coverage placement (D74).
+        routing_profile = None
+        if routing.method == "accuracy" or scenario.placement.policy == "team_coverage":
+            routing_profile = store.load_routing_profile()
+            if routing_profile is None:
+                raise ValueError(
+                    f"accuracy routing and team_coverage placement need "
+                    f"{store.directory}/routing_profile.json"
+                )
         self._coordinator = SimulatedCoordinator(
             create_placement_policy(
                 scenario.placement.policy,
@@ -116,8 +125,15 @@ class SimulationEngine:
                 self._fit_checker,
                 np.random.default_rng(scenario.seed + 3),
                 scenario.placement.combiners_required,
+                routing_profile=routing_profile,
+                team_size=routing.team_size,
+                combiner_calls_per_question=scenario.placement.combiner_calls_per_question,
             ),
-            RepairPlanner(self._catalogue, self._fit_checker),
+            RepairPlanner(
+                self._catalogue,
+                self._fit_checker,
+                is_model_aware=scenario.placement.policy in MODEL_AWARE_POLICIES,
+            ),
             MissingTypeFinder(self._catalogue, self._fit_checker),
             self._registry,
             self._delays_ms,
@@ -141,13 +157,8 @@ class SimulationEngine:
             for t in self._catalogue.list_experts()
             for v in t.variants
         }
-        if scenario.routing.method == "accuracy":
-            profile = store.load_routing_profile()
-            if profile is None:
-                raise ValueError(
-                    f"routing.method accuracy needs {store.directory}/routing_profile.json"
-                )
-            self._accuracy_router = AccuracyRouter(profile)
+        if scenario.routing.method == "accuracy" and routing_profile is not None:
+            self._accuracy_router = AccuracyRouter(routing_profile)
             self._question_clusters = store.load_question_clusters()
         self._arrivals = WorkloadGenerator(
             questions,

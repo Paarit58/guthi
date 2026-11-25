@@ -152,6 +152,20 @@ A host for which nothing fits stays client-only: `/join` returns no assignment. 
 
 **When a type fits nowhere in a region.** If no host in region r can run an expert type (for example the 3.3 GB medical model in a region of small laptops), the coordinator records it as missing in that region in the plan and fills the next gap instead. Users in r still reach that type in the nearest region that has it, through the normal time estimate (step 4). Experiments report how often this happens.
 
+### C2. Team-coverage placement (with accuracy routing, decision D74)
+
+With accuracy routing (D69) the router asks for specific **models**, not types, so gap filling's "largest variant of each type" can leave out the most accurate model (qwen3:4b-instruct beats the larger qwen2.5:7b). Setting `placement.policy: team_coverage` places by model, using the routing profile (`catalogue/routing/profile.json`):
+
+- **Need of a model:** the share of calibration questions whose cluster team (top `team_size` models) contains it.
+- When a host joins (region r):
+  1. **Combiners first:** fewer than 2 combiners → the **most accurate** combiner model that fits (overall calibration accuracy), not the largest.
+  2. **Coverage:** the most-needed model **missing in region r** that fits.
+  3. **Copies:** the fitting model with the highest *need ÷ (copies in r + 1)*; combiners compete with a need of `combiner_calls_per_question` (0.26: the share of disagreeing teams).
+  4. **Backups:** a host too weak for every needed model gets a model that is in no team (least copied in r, then most accurate), as the router's fallback.
+- **Repair** counts models, not types: a departed model is replaced by the same model even if another model of its type remains in the region.
+
+Without a routing profile a real node falls back to gap filling and logs it. Gap filling stays the default.
+
 ### D. Heartbeats
 
 - Hosts refresh `experts/...` every 5 s with their current queue and speed.

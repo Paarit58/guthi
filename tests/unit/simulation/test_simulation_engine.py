@@ -149,3 +149,43 @@ async def test_accuracy_routing_uses_recorded_combiner_results_for_its_teams(
 
     assert metrics["questions_reached"] > 100
     assert metrics["combiner_assumed_share"] < 0.2  # only when a team member was unreachable
+
+
+async def test_team_coverage_places_the_most_needed_model_in_every_region(
+    tmp_path: Path,
+) -> None:
+    """Team-coverage placement (D74) runs in the simulator from the same routing profile."""
+    from guthi.adapters.embedder.hashing_embedder import HashingEmbedder
+    from guthi.config.evaluation_settings import EvaluationSettings
+    from guthi.domain.placement.model_need import compute_model_need
+    from guthi.evaluation.routing_profile_builder import create_routing_profile
+    from guthi.evaluation.trace_store import TraceStore
+
+    scenario_file = write_scenario(
+        tmp_path,
+        routing={"method": "accuracy", "team_size": 2},
+        placement={"policy": "team_coverage"},
+        churn={"mean_online_s": 300, "mean_offline_s": 100, "is_enabled": False},
+    )
+    scenario = load_scenario_settings(scenario_file)
+    store = TraceStore(scenario.traces_directory)
+    models = sorted(
+        {r.ollama_model for m in store.list_expert_models() for r in store.load_expert_records(m)}
+    )
+    profile = await create_routing_profile(
+        store, HashingEmbedder(), "hashing", models, EvaluationSettings(routing_cluster_count=4)
+    )
+    most_needed = compute_model_need(profile, team_size=2).list_needed_models()[0]
+
+    engine = SimulationEngine(scenario)
+    rows = engine.run()
+
+    plan = engine._coordinator.plan
+    region_of = {p.node_id: p.region_id for p in engine._coordinator._hosts.values()}
+    regions_with_most_needed = {
+        region_of[a.node_id]
+        for a in plan.assignments
+        if a.ollama_model == most_needed and a.expert_type_id != "combiner"
+    }
+    assert regions_with_most_needed == {"ktm", "pkr"}  # del's CPU laptops are too slow
+    assert sum(1 for r in rows if r["status"] == "answered") > 100

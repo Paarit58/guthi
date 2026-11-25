@@ -30,6 +30,39 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
 
+### D74. Team-coverage placement: place the models the accuracy router needs — applied (2026-11-25)
+- **What:** a new placement policy `team_coverage` (`domain/placement/team_coverage_policy.py`,
+  need from `domain/placement/model_need.py`) and a model-aware repair
+  (`RepairPlanner(is_model_aware=True)`). A model's need is the share of calibration
+  questions whose cluster team contains it. On join: (1) combiners until 2, the most accurate
+  combiner model that fits; (2) the most-needed model missing in the region; (3) copies by
+  need per copy, with combiners competing at `placement.combiner_calls_per_question`;
+  (4) backups (models in no team) on hosts too weak for every needed model. Gap filling stays
+  the default; `configs/scenarios/simulation_team_coverage.yaml` runs the new policy.
+- **Why:** the first simulation (69.3% vs 77.8% ideal) showed gap filling never placed
+  qwen3:4b-instruct as an expert, because it picks the largest variant per type and that
+  model is smaller than qwen2.5:7b. Placing per cluster would put the same model everywhere
+  (it leads 19 of 20 clusters), so clusters are turned into a need per model instead.
+- **Judgement calls:**
+  - *Need from calibration question counts*, not live traffic: it is available from the first
+    node and is stable. Live demand per model can replace it later.
+  - *"Chance of answering in time" is the fit check* (yes or no) for now, not a probability:
+    the fit check already uses the time budget; a graded value is a later refinement.
+  - *Combiner accuracy = the model's overall calibration accuracy*: the recorded combiner
+    accuracy (62% vs 64% when one expert is right) is too close and too small a sample to
+    rank by, and the profile is already shipped to every node.
+  - *combiner_calls_per_question = 0.26*: 156 of 600 test teams disagreed in the one-night
+    traces. Gap filling never added combiner copies, so 2 combiners served 500 peers; this
+    lets combiners get copies like experts.
+  - *A copy is counted by (type, model)*: the same model as a combiner is not a copy of it as
+    an expert.
+  - *A real node without a routing profile falls back to gap filling* and logs
+    `node.placement.fallback`, the same rule as accuracy routing.
+- **Where:** also `config/node_settings.py` (`policy`, `combiner_calls_per_question`),
+  `domain/placement/policy_factory.py`, `domain/placement/placement_policy.py`
+  (`count_model_copies`), `simulation/simulation_engine.py`, `services/node/node_runtime.py`,
+  `docs/design/how-it-works.md` (section C2).
+
 ### D73. A simulation scenario for accuracy routing with the pool traces — applied (2026-11-25)
 - **What:** `configs/scenarios/simulation_accuracy_routing.yaml`: the same 500 peers, churn
   and workload as `simulation_500_peers.yaml`, with `routing.method: accuracy`, `team_size: 2`,

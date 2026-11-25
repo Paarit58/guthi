@@ -47,6 +47,19 @@ class SwarmState:
             and self.find_region_of(assignment.node_id) == region_id
         )
 
+    def count_model_copies(
+        self, expert_type_id: ExpertTypeId, ollama_model: str, region_id: RegionId
+    ) -> int:
+        """Return how many live hosts in the region run this exact model as this type (the
+        same model as a combiner is not a copy of it as an expert)."""
+        return sum(
+            1
+            for assignment in self.list_live_assignments()
+            if assignment.expert_type_id == expert_type_id
+            and assignment.ollama_model == ollama_model
+            and self.find_region_of(assignment.node_id) == region_id
+        )
+
     def find_round_trip_ms(self, from_region_id: RegionId, to_region_id: RegionId) -> float:
         """Return the round-trip time between two regions in either direction; inf if unknown."""
         if from_region_id == to_region_id:

@@ -91,8 +91,11 @@ class PlacementSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    policy: Literal["gap_filling", "random", "coverage"] = "gap_filling"
+    # team_coverage: place the models the accuracy router needs (needs a routing profile, D74).
+    policy: Literal["gap_filling", "random", "coverage", "team_coverage"] = "gap_filling"
     combiners_required: int = Field(default=2, ge=0)  # one combiner is a single point of failure
+    # team_coverage: combiner calls per question (disagreeing teams), for combiner copies.
+    combiner_calls_per_question: float = Field(default=0.26, ge=0)
     demand_window_s: float = Field(default=3600, gt=0)  # last hour of demand for extra copies
 
 
