@@ -30,6 +30,19 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
 
+### D73. A simulation scenario for accuracy routing with the pool traces — applied (2026-11-25)
+- **What:** `configs/scenarios/simulation_accuracy_routing.yaml`: the same 500 peers, churn
+  and workload as `simulation_500_peers.yaml`, with `routing.method: accuracy`, `team_size: 2`,
+  `catalogue_file: catalogue/experts_pool.yaml` and `traces_directory: data/traces`.
+- **Why:** the scenario defaults point to `catalogue/experts.yaml` and similarity routing, whose
+  models are not in the one-night traces; the simulation must place and route the same 5 pool
+  models that were recorded, so its accuracy can be compared with the ideal team result
+  (docs/results/2026-11-24-traces-batch2.md). The 500-peer setup is kept unchanged so results
+  stay comparable with the earlier simulations.
+- **Note:** placement still picks the largest variant that fits, not the most accurate one, so
+  qwen3:4b-instruct may be placed less often than qwen2.5:7b; the simulation will show how much
+  that costs (input for accuracy-aware placement, research direction in docs/thesis-plan.md).
+
 ### D72. A model that fails to answer is recorded as a wrong answer — applied (2026-11-24)
 - **What:** when the model server replies with an error for a question (the model itself
   failed), the trace records an answer `[no answer: <error>]` counted as wrong, with 0 tokens
