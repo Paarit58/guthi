@@ -58,3 +58,45 @@ came and went.
   the best-ranked answer.
 - Next checks (each a single cheap simulation): place the most accurate variant that fits;
   give the combiner a longer reserve; then compare again with the 77.8% ideal.
+
+## Second run: team-coverage placement (D74)
+
+Same scenario with `placement.policy: team_coverage`
+(`configs/scenarios/simulation_team_coverage.yaml`, run folder
+`data/simulations/20261125-155659-simulation_team_coverage`), 3 seeds.
+
+| | Gap filling | Team coverage | Ideal |
+| --- | --- | --- | --- |
+| **Accuracy** | 69.3% | **70.5% ± 0.7** | 77.8% |
+| Questions missing a model of their ideal team | 55% | **0.3%** | 0% |
+| Both experts answered and agreed | 26% | **48%** (91% right) | 74% |
+| Only 1 expert answered in time | 40% | 23% (70% right) | 0% |
+| Disagreed, combiner answered | 6% | 16% (53% right) | 26% (about 50% right) |
+| Disagreed, no combiner answer | 23% | 4% | 0% |
+| No answer in time | 6% | 8% | 0% |
+| Combiner outcome assumed | 85% | 23% | 0% |
+| Median / 95th percentile time | 10.7 / 18.1 s | 11.8 / 18.1 s | |
+| Missed the 20 s deadline | 8.4% | 11.1% | |
+
+**Placement is fixed:** the router now gets its ideal team for almost every question, twice
+as many questions are settled by agreement, and the combiner is reached and recorded far more
+often. The combiner's 53% on disagreements matches the ideal run (about 50%: these are the
+hard questions).
+
+**Accuracy moved only 1.2 points because the loss is now time, not placement.** In 31% of
+questions an expert did not answer in time (23% one answer only, 8% none). The reason is in
+the recorded answer times on the Mac the traces were made on:
+
+| Model | Median answer time | 90th percentile | Over 14 s on a Mac |
+| --- | --- | --- | --- |
+| qwen3:4b-instruct | 7.6 s (255 tokens) | 21.3 s | 20% |
+| qwen2.5:7b | 8.1 s (158 tokens) | 15.2 s | 14% |
+| medgemma:4b | 2.2 s (68 tokens) | 7.4 s | 3% |
+
+The most accurate model is also the most verbose: one in five of its answers needs more than
+the 14 s expert budget, plus network delay and queueing. The fit check plans for an average
+answer (250 tokens), so placement is right on average but the long answers miss the deadline.
+
+**Next levers (each one simulation, no models):** a longer deadline (25 to 30 s), prefer
+faster hosts (GPUs) for the verbose models, or cap answer length; and the cascade on
+disagreements.
