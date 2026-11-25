@@ -100,3 +100,28 @@ answer (250 tokens), so placement is right on average but the long answers miss 
 **Next levers (each one simulation, no models):** a longer deadline (25 to 30 s), prefer
 faster hosts (GPUs) for the verbose models, or cap answer length; and the cascade on
 disagreements.
+
+## Third run: team coverage with a 30 s deadline (D75)
+
+Run folder `data/simulations/20261125-160118-simulation_team_coverage_deadline_30`, 3 seeds.
+
+| | Team coverage, 20 s | **Team coverage, 30 s** | Ideal |
+| --- | --- | --- | --- |
+| **Accuracy** | 70.5% | **76.4% ± 0.7** | 77.8% |
+| Both experts answered and agreed | 48% | **62%** (90% right) | 74% |
+| Only 1 expert answered in time | 23% | 7% | 0% |
+| Disagreed, combiner answered | 16% | 25% (53% right) | 26% (about 50% right) |
+| No answer in time | 8% | 1% | 0% |
+| Median / 95th / 99th percentile time | 11.8 / 18.1 / – s | 12.2 / 26.4 / 33.8 s | |
+| Missed the deadline | 11.1% | 3.7% | |
+
+By area: Math 94.5%, Knowledge 74.3%, Logic 69.6%, Medical 67.2%.
+
+**The swarm now reaches the ideal team within 1.4 points.** Placement (D74) and enough time
+together close almost the whole gap from 69.3%. The cost is the slow tail: the median answer
+barely changes (12.2 s), but the slowest 5% now take up to 26 s.
+
+**What remains is the combiner, not the swarm.** The ideal team itself only ties the best
+single model (77.8% vs 77.7%), because the combiner is right on about half of the
+disagreements, in the ideal run and in the swarm alike. The cascade (a third expert and a
+majority on disagreement) reached 79.5% on the recorded answers and is the next step.
