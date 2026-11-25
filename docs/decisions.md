@@ -30,6 +30,17 @@ did not have. Nothing is blocked on them; they are listed so they are not forgot
 
 ## Decisions taken on 2026-11-18 (open questions resolved by judgement)
 
+### D75. Longer-deadline runs for team-coverage placement: 25 s and 30 s — applied (2026-11-25)
+- **What:** `configs/scenarios/simulation_team_coverage_deadline_25.yaml` and `..._30.yaml`,
+  identical to `simulation_team_coverage.yaml` except `routing.deadline_s`. The combiner
+  reserve stays 6 s, so the expert budget grows from 14 s to 19 s and 24 s.
+- **Why:** with team coverage, 31% of questions lost an expert answer to the deadline, and
+  20% of qwen3:4b-instruct's recorded answers take over 14 s. Two longer deadlines show how
+  much of the 7.3-point gap to the ideal is time, and what latency it costs. 25 s and 30 s
+  match the deadlines of the E3 experiments (10, 20, 30 s) and one step between.
+- **Note:** the fit check uses the expert budget, so placement can also change (a model may
+  fit a slower host); that is part of what a longer deadline means, so it is kept.
+
 ### D74. Team-coverage placement: place the models the accuracy router needs — applied (2026-11-25)
 - **What:** a new placement policy `team_coverage` (`domain/placement/team_coverage_policy.py`,
   need from `domain/placement/model_need.py`) and a model-aware repair

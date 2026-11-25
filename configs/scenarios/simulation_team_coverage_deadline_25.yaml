@@ -1,0 +1,27 @@
+# Same as simulation_team_coverage.yaml (D74), but with a 25 s deadline instead of 20 s (D75):
+# 500 simulated peers for 1 hour with accuracy routing (D69), replaying the one-night traces
+# in data/traces (the 5 pool models, the routing profile and the recorded combiner answers).
+# No models run. Compare its accuracy with the ideal result in docs/results/2026-11-24-traces-batch2.md.
+#   uv run guthi simulate run configs/scenarios/simulation_team_coverage_deadline_25.yaml --seeds 3
+mode: simulate
+seed: 42
+duration_s: 3600
+nodes:
+  - {count: 1, region_id: ktm, hardware: mac_16, coordinator: true, churn: false}
+  - {count: 99, region_id: ktm, hardware: cpu_laptop}
+  - {count: 60, region_id: ktm, hardware: mac_16}
+  - {count: 60, region_id: pkr, hardware: cpu_laptop}
+  - {count: 60, region_id: pkr, hardware: mac_16}
+  - {count: 60, region_id: del, hardware: mac_16}
+  - {count: 60, region_id: del, hardware: gpu_12}
+  - {count: 60, region_id: fra, hardware: gpu_12}
+  - {count: 40, region_id: fra, hardware: gpu_24}
+churn: {mean_online_s: 1200, mean_offline_s: 300}
+workload:
+  rate_per_s: 2.0
+  question_source: benchmark_test
+  region_mix: {ktm: 0.4, pkr: 0.25, del: 0.2, fra: 0.15}
+placement: {policy: team_coverage}
+routing: {method: accuracy, team_size: 2, deadline_s: 25}
+catalogue_file: catalogue/experts_pool.yaml
+traces_directory: data/traces
