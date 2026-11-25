@@ -124,11 +124,80 @@ Prefix each batch with `caffeinate -i -s uv run` (the screen may sleep, the Mac 
    ×1 and ×3, 50 to 500 peers, placement policies) and validation against a light emulation.
 3. Update `docs/thesis-plan.md` with the findings.
 
-## Phase E: research contribution
+## Phase E: research contribution — accuracy-aware placement (planned 2026-11-25)
 
-**Accuracy-aware placement**: use the same accuracy map to place, on each joining node, the
-model that adds the most expected accuracy for its region's questions (the `CoveragePolicy`
-hook), and compare it with gap filling and random placement at scale.
+### Why
+
+The first simulation (`docs/results/2026-11-25-simulation-accuracy-routing.md`) reached 69.3%
+against 77.8% for the ideal team. Routing was right; **placement** was the problem. Gap
+filling places, per region, each expert *type* with the *largest* variant that fits. With
+accuracy routing the types are only prompts, and the router asks for specific models. Because
+qwen3:4b-instruct (2.5 GB) beats qwen2.5:7b (4.7 GB), "largest" never placed the most accurate
+model as an expert, and about 55% of questions missed a model of their ideal team.
+
+Placing one model per cluster does not work either: the same model leads most clusters
+(qwen3:4b-instruct is in the team of 19 of 20). So the clusters are used to compute **how much
+each model is needed**, and placement places models by that need.
+
+### The design: team-coverage placement (a new placement policy)
+
+The coordinator does all of it; it reads the same routing profile every node has
+(`catalogue/routing/profile.json`). One model per node, as before.
+
+1. **Combiners first.** At least 2 combiners in the swarm (the existing rule), but on each
+   node the *most accurate* combiner model that fits memory and the 6 s combiner budget, not
+   the largest (accuracy from the recorded combiner traces).
+2. **Need per model.** For every cluster, its question share (from the profile at first,
+   later from live traffic) is added to each model in its team:
+   `need(model) = sum of share(cluster) for clusters whose team contains the model`.
+   From the one-night profile: qwen3:4b-instruct about 96%, qwen2.5:7b about 78%,
+   medgemma:4b about 26%, qwen3:1.7b and qwen2-math 0% (backups only).
+3. **Coverage per region.** Every region hosts each needed model at least once, most-needed
+   first, each on a node where it fits memory and answers within the 14 s expert budget.
+4. **Copies by need.** Spare capable nodes get further copies, so that each model's capacity
+   follows its need.
+5. **Value, not size, per node.** On each node the chosen model is the one with the highest
+   `need × chance of answering in time on this node`, so a strong model is not put on a slow
+   node where it would miss the deadline.
+6. **Weak nodes get backups.** Nodes too slow for a needed model get the next-best models of
+   the clusters (the router's fallback when a team host leaves).
+7. **Repair** as before: when a host leaves, its model goes to another free node, by need.
+
+### Example: one region with 7 nodes
+
+| Node | Old (largest that fits) | New (team coverage) |
+| --- | --- | --- |
+| GPU-12 | combiner qwen2.5:7b | combiner qwen2.5:7b (step 1) |
+| Mac B | combiner qwen3:4b-instruct | combiner qwen3:4b-instruct (step 1) |
+| Mac A | general qwen2.5:7b | **qwen3:4b-instruct** (step 3, most needed) |
+| GPU-24 | math qwen2-math | **qwen2.5:7b** (step 3) |
+| Mac C | medical medgemma | medgemma (step 3) |
+| Laptop A | general qwen3:1.7b | qwen3:1.7b (step 6, backup) |
+| Laptop B | math qwen2-math | qwen2-math (step 6, backup) |
+
+A medical question in cluster 2 (team qwen3:4b-instruct + medgemma) then gets its ideal team
+(Mac A + Mac C). If Mac A leaves, the router takes the next best for cluster 2 (qwen2.5:7b on
+GPU-24) and the coordinator repairs qwen3:4b-instruct onto another node.
+
+### Steps
+
+1. Domain (tests first): a `ModelNeed` computed from the routing profile; a
+   `TeamCoveragePolicy` next to gap filling (same `CoveragePolicy` hook), choosing models
+   instead of types; the fit check reused per model.
+2. Settings: `placement.policy: team_coverage` (gap filling stays the default, so emulation
+   and earlier results are unchanged).
+3. Simulation: the same scenario with `team_coverage`, 3 seeds, compared with gap filling
+   (69.3%) and the ideal team (77.8%). No models run.
+4. Later refinements, one at a time: a longer combiner reserve or a stronger combiner on
+   disagreements; the cascade (a third expert on disagreement) as fallback; need weighted
+   by how much a model beats the next best in each cluster (start with the simple version).
+
+### Why it is a contribution
+
+The Avengers routes but assumes every model is always available; Petals and BloomBee place
+model layers for speed. Placing whole expert models in a peer-to-peer swarm by a per-cluster
+accuracy profile, under churn and deadlines, is not covered, and the simulation gives a
+measured gap to close (8.5 points).
 
 ## Status
 
@@ -136,6 +205,9 @@ hook), and compare it with gap filling and random placement at scale.
 - Phase B done (2026-11-23): accuracy routing, ARC and BIG-Bench Hard, the model pool and
   the 12-hour config (decisions D69 to D71); branch `step-14-accuracy-routing`. The 1,000
   questions are already sampled in `data/traces/questions.jsonl`.
-- Next: Phase C, the overnight run. No models, traces or emulations are run without asking.
+- Phase C done (2026-11-24): both batches (`docs/results/2026-11-24-traces-batch1.md`,
+  `docs/results/2026-11-24-traces-batch2.md`).
+- First simulation done (2026-11-25): 69.3% vs 77.8% ideal; placement is the cause.
+- Next: Phase E, team-coverage placement. No models, traces or emulations are run without asking.
 - Later nights: add the coder models and the code area; optionally raise test questions to
   200 per area for tighter results.
