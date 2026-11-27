@@ -46,7 +46,8 @@ routing:
 host:
   safety_cap_tokens: 1024
 placement:
-  policy: gap_filling         # gap_filling | random | coverage (research layer)
+  policy: gap_filling         # gap_filling | random | coverage (research layer) | team_coverage (D74; needs catalogue/routing/profile.json)
+  combiner_calls_per_question: 0.26  # team_coverage: combiner share of calls, sets combiner copies
   combiners_required: 2
   demand_window_s: 3600
 logging:
